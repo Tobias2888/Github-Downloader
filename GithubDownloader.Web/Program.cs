@@ -15,7 +15,7 @@ if (!SecretsManager.Initialized)
 UpdateManager.CurPlatform = Platform.Terminal;
 Logger.LogDir = Path.Join(DirectoryHelper.GetAppDataDirPath(), "github-downloader", "logs");
 Logger.LogToTerminal = false;
-Logger.LogFirstChance = false;
+Logger.LogFirstChance = true;
 Logger.LogDebug = false;
 Logger.LogLevel = LoggerLib.LogLevel.Info;
 await Logger.CreateFileAsync();

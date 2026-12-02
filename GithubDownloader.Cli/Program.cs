@@ -36,7 +36,7 @@ public static class Program
 
         Logger.LogDir = Path.Join(DirectoryHelper.GetAppDataDirPath(), "github-downloader", "logs");
         Logger.LogToTerminal = false;
-        Logger.LogFirstChance = false;
+        Logger.LogFirstChance = true;
         Logger.LogDebug = false;
         Logger.LogLevel = LogLevel.Info;
         await Logger.CreateFileAsync();
