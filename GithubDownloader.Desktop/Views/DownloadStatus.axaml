@@ -54,7 +54,7 @@
                      Margin="0,10,0,0"
                      Minimum="0"
                      Maximum="100"
-                     Value="{Binding Percent}"
+                     Value="{Binding Percent, TargetNullValue=0}"
                      IsIndeterminate="{Binding IsIndeterminate}"/>
 
         <TextBlock Grid.Row="2" Text="{Binding ProgressText}"

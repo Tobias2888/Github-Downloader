@@ -188,6 +188,10 @@ public static class ArchiveExtractor
     {
         for (string? current = path; current != null; current = Path.GetDirectoryName(current))
         {
+            // Skip missing paths without throwing; File.Exists is also true for dangling symlinks.
+            if (!File.Exists(current) && !Directory.Exists(current))
+                continue;
+
             try
             {
                 if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
