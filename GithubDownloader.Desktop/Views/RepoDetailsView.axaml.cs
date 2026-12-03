@@ -21,6 +21,7 @@ using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using GithubDownloader.Core;
 using GithubDownloader.Core.Models;
 using GithubDownloader.Desktop.Enums;
@@ -37,10 +38,13 @@ public partial class RepoDetailsView : UserControl
     private readonly RepoDetailsViewModel _repoDetailsViewModel;
     private readonly DownloadStatusViewModel _downloadStatusViewModel;
     private Repo? _observedRepo;
+    // Saving on every keystroke rewrites repos.json constantly; save once typing pauses.
+    private readonly DispatcherTimer _renameSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
 
     public RepoDetailsView()
     {
         InitializeComponent();
+        _renameSaveTimer.Tick += (_, _) => SavePendingRename();
         _mainViewModel = ((App)Application.Current!).MainViewModel;
         _repoDetailsViewModel = ((App)Application.Current!).RepoDetailsViewModel;
         _downloadStatusViewModel = ((App)Application.Current!).DownloadStatusViewModel;
@@ -71,7 +75,15 @@ public partial class RepoDetailsView : UserControl
         CobReleaseChannel.SelectedIndex = repo.IncludePrereleases ? 1 : 0;
         CobReleaseChannel.SelectionChanged += async (o, args) =>
         {
-            repo.IncludePrereleases = CobReleaseChannel.SelectedIndex == 1;
+            if (_refreshingVersion) return;
+            bool includePrereleases = CobReleaseChannel.SelectedIndex == 1;
+            if (includePrereleases == repo.IncludePrereleases) return;
+            if (!CanChangeRelease())
+            {
+                RevertSelection(() => CobReleaseChannel.SelectedIndex = repo.IncludePrereleases ? 1 : 0);
+                return;
+            }
+            repo.IncludePrereleases = includePrereleases;
             await RefreshReleaseAsync();
         };
 
@@ -87,6 +99,11 @@ public partial class RepoDetailsView : UserControl
             if (selectedIndex < 0 || selectedIndex >= repo.Tags.Count) return;
             string tag = repo.Tags[selectedIndex];
             if (tag == repo.TargetTag) return;
+            if (!CanChangeRelease())
+            {
+                RevertSelection(() => CobVersion.SelectedItem = repo.TargetTag);
+                return;
+            }
             repo.TargetTag = tag;
             
             await RefreshReleaseAsync();
@@ -128,8 +145,39 @@ public partial class RepoDetailsView : UserControl
         TbxRenameFile.Text = repo.NewFileName;
     }
 
+    /// <summary>
+    /// Changing the channel or version clears the offered release, and the check that refills it is skipped while
+    /// another operation runs; refuse the change then instead of leaving the repository without release info.
+    /// </summary>
+    private bool CanChangeRelease()
+    {
+        if (!_downloadStatusViewModel.IsUpdating) return true;
+        _ = Logger.LogI("Release selection change refused while an operation is running");
+        _downloadStatusViewModel.Show();
+        return false;
+    }
+
+    private void RevertSelection(Action revert)
+    {
+        // Revert after the current selection change has finished.
+        Dispatcher.UIThread.Post(() =>
+        {
+            _refreshingVersion = true;
+            try { revert(); }
+            finally { _refreshingVersion = false; }
+        });
+    }
+
+    private void SavePendingRename()
+    {
+        if (!_renameSaveTimer.IsEnabled) return;
+        _renameSaveTimer.Stop();
+        FileManager.SaveRepos();
+    }
+
     private void Control_OnUnloaded(object? sender, RoutedEventArgs e)
     {
+        SavePendingRename();
         if (_observedRepo is not null) _observedRepo.PropertyChanged -= Repo_OnPropertyChanged;
         _observedRepo = null;
     }
@@ -191,7 +239,7 @@ public partial class RepoDetailsView : UserControl
             CobVersion.SelectedItem = repo.TargetTag;
         }
         finally { _refreshingVersion = false; }
-        _mainViewModel.HasUpdates = UpdateManager.Repos.Any(repo => repo.HasRelease && !repo.IsUpToDate);
+        ((App)Application.Current!).UpdateIcon();
         FileManager.SaveRepos();
         await ((App)Application.Current!).Notifications.NotifyUpdatesAvailableAsync(UpdateManager.Repos);
     }
@@ -315,6 +363,7 @@ public partial class RepoDetailsView : UserControl
         TbxRenameFile.IsVisible = rename;
         if (!rename)
         {
+            _renameSaveTimer.Stop();
             repo.NewFileName = "";
             FileManager.SaveRepos();
         }
@@ -323,7 +372,10 @@ public partial class RepoDetailsView : UserControl
     private void TbxRenameFile_OnTextChanged(object? sender, TextChangedEventArgs e)
     {
         if (_repoDetailsViewModel.Repo is not Repo repo) return;
-        repo.NewFileName = TbxRenameFile.Text ?? "";
-        FileManager.SaveRepos();
+        string newFileName = TbxRenameFile.Text ?? "";
+        if (repo.NewFileName == newFileName) return;
+        repo.NewFileName = newFileName;
+        _renameSaveTimer.Stop();
+        _renameSaveTimer.Start();
     }
 }

@@ -65,13 +65,8 @@ public partial class HomeView : UserControl
         await InstallLocalFilesAsync(paths);
     }
 
-    private async Task ShowLocalFileErrorAsync()
-    {
-        ToastText.Text = "Could not open the local files. Choose supported installers or archives stored on this computer.";
-        ToastPopup.IsOpen = true;
-        await Task.Delay(2500);
-        ToastPopup.IsOpen = false;
-    }
+    private Task ShowLocalFileErrorAsync() =>
+        ShowToastAsync("Could not open the local files. Choose supported installers or archives stored on this computer.");
 
     private void LocalFiles_OnDragOver(object? sender, DragEventArgs e)
     {
@@ -213,12 +208,18 @@ public partial class HomeView : UserControl
 
     internal void BeginRepoDrag(RepoEntryControl row, PointerPressedEventArgs e) => _repoReordering.Begin(row, e);
 
-    internal async void ShowToast(string message)
+    private int _toastVersion;
+
+    internal void ShowToast(string message) => _ = ShowToastAsync(message);
+
+    internal async Task ShowToastAsync(string message, int milliseconds = 3000)
     {
+        // A newer toast replaces this one; only the newest may close the popup.
+        int version = ++_toastVersion;
         ToastText.Text = message;
         ToastPopup.IsOpen = true;
-        await Task.Delay(3000);
-        ToastPopup.IsOpen = false;
+        await Task.Delay(milliseconds);
+        if (version == _toastVersion) ToastPopup.IsOpen = false;
     }
 
     private void Control_OnLoaded(object? sender, RoutedEventArgs e)
@@ -231,6 +232,14 @@ public partial class HomeView : UserControl
 
     private async void BtnAddRepo_OnClick(object? sender, RoutedEventArgs e)
     {
+        // The release check below would be skipped while another operation runs, saving the repo without release info.
+        if (_downloadStatusViewModel.IsUpdating)
+        {
+            _downloadStatusViewModel.Show();
+            await ShowToastAsync("Wait for the current operation to finish, then add the repository.");
+            return;
+        }
+
         Repo? repo;
         if (!string.IsNullOrEmpty(TbxUrl.Text))
         {
@@ -243,10 +252,20 @@ public partial class HomeView : UserControl
 
         if (repo == null)
         {
-            ToastText.Text = $"Failed to fetch repo";
-            ToastPopup.IsOpen = true;
-            await Task.Delay(2500);
-            ToastPopup.IsOpen = false;
+            await ShowToastAsync("Failed to fetch repo");
+            return;
+        }
+
+        if (IsAlreadyTracked(UpdateManager.Repos, repo.Name))
+        {
+            await ShowToastAsync($"{repo.Name} is already tracked.");
+            return;
+        }
+
+        if (_downloadStatusViewModel.IsUpdating)
+        {
+            _downloadStatusViewModel.Show();
+            await ShowToastAsync("Wait for the current operation to finish, then add the repository.");
             return;
         }
         
@@ -287,30 +306,26 @@ public partial class HomeView : UserControl
         FileManager.SaveRepos();
     }
 
-    private void CheckForGlobalUpdates()
-    {
-        bool hasUpdates = false;
-        foreach (Repo repo in UpdateManager.Repos)
-        {
-            if (repo.HasRelease && !repo.IsUpToDate)
-            {
-                hasUpdates = true;
-                break;
-            }
-        }
-        _mainViewModel.HasUpdates = hasUpdates;
-    }
+    internal static bool IsAlreadyTracked(IEnumerable<Repo> repositories, string name) =>
+        repositories.Any(existing => string.Equals(existing.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    private static void CheckForGlobalUpdates() => ((App)Application.Current!).UpdateIcon();
 
     private async void BtnSetPat_OnClick(object? sender, RoutedEventArgs e)
     {
+        // An empty token would silently replace (and so remove) the saved one.
+        string token = TbxPat.Text?.Trim() ?? "";
+        if (token.Length == 0)
+        {
+            await ShowToastAsync("Enter a personal access token first. Use Remove to delete the saved token.");
+            return;
+        }
+
         _ = Logger.LogI("Saving personal access token");
-        SecretsManager.StoreSecret("pat", TbxPat.Text ?? "");
+        SecretsManager.StoreSecret("pat", token);
         _ = Logger.LogI("Personal access token saved");
         TbxPat.Text = "";
-        ToastText.Text = "Personal access token saved successfully!";
-        ToastPopup.IsOpen = true;
-        await Task.Delay(2500);
-        ToastPopup.IsOpen = false;
+        await ShowToastAsync("Personal access token saved successfully!");
     }
 
     private void PgbDownloading_OnPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -324,6 +339,7 @@ public partial class HomeView : UserControl
         _ = Logger.LogI("Removing personal access token");
         SecretsManager.ClearSecret("pat");
         _ = Logger.LogI("Personal access token removed");
+        ShowToast("Personal access token removed.");
     }
 
     private void InputElement_OnPointerPressed(object? sender, PointerPressedEventArgs e)

@@ -124,17 +124,5 @@ public partial class RepoEntryControl : UserControl
         FileManager.SaveRepos();
     }
 
-    private void CheckForGlobalUpdates()
-    {
-        bool hasUpdates = false;
-        foreach (Repo repo in UpdateManager.Repos)
-        {
-            if (!repo.IsUpToDate)
-            {
-                hasUpdates = true;
-                break;
-            }
-        }
-        _mainViewModel.HasUpdates = hasUpdates;
-    }
+    private static void CheckForGlobalUpdates() => ((App)Application.Current!).UpdateIcon();
 }

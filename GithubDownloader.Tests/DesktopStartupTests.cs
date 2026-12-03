@@ -36,8 +36,6 @@ public sealed class DesktopStartupTests
                 Assert.NotNull(icon.Icon);
                 Assert.Equal("Github Downloader", icon.ToolTipText);
                 Assert.Collection(icon.Menu!.Items,
-                    item => Assert.Equal("Update All", Assert.IsType<NativeMenuItem>(item).Header),
-                    item => Assert.IsType<NativeMenuItemSeparator>(item),
                     item => Assert.Equal("Quit", Assert.IsType<NativeMenuItem>(item).Header));
             }
             finally

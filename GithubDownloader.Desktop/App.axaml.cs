@@ -164,6 +164,40 @@ public partial class App : Application
         UpdateIcon();
     }
     
+    internal async Task QuitAsync()
+    {
+        await Logger.LogI("Application quit requested");
+        if (DownloadStatusViewModel.IsUpdating)
+        {
+            // Exiting kills a running download or installation halfway; ask first.
+            ShowMainWindow();
+            if (MainWindow is null) return;
+            bool quit = await Views.ConfirmDialog.ShowAsync(MainWindow, "Quit GitHub Downloader?",
+                "An operation is still running. Quitting now stops it before it finishes and may leave an installation incomplete.",
+                "Quit anyway");
+            if (!quit)
+            {
+                _ = Logger.LogI("Application quit cancelled");
+                return;
+            }
+            await Logger.LogW("Quitting during a running operation");
+        }
+
+        try
+        {
+            FileManager.SaveRepos();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _ = Logger.LogE($"Saving repositories before quit failed ({exception.GetType().Name})");
+        }
+
+        // LoggerLib's exit handler blocks until pending log writes finish, and a write started on the UI thread
+        // resumes on the UI thread. Exiting from the UI thread would deadlock, so exit from the thread pool and
+        // keep the UI thread free to complete those writes.
+        await Task.Run(() => Environment.Exit(0));
+    }
+
     private const string ResPath = "avares://Github-Downloader/resources/";
     
     public override void Initialize()
@@ -291,19 +325,14 @@ public partial class App : Application
         }
     }
 
-    private void UpdateIcon()
+    /// <summary>Refreshes the "updates available" state shown by the tray icon.</summary>
+    internal void UpdateIcon()
     {
-        bool hasUpdates = false;
-        foreach (Repo repo in UpdateManager.Repos)
-        {
-            if (repo.HasRelease && !repo.IsUpToDate)
-            {
-                hasUpdates = true;
-                break;
-            }
-        }
-        MainViewModel.HasUpdates = hasUpdates;
+        MainViewModel.HasUpdates = HasAvailableUpdates(UpdateManager.Repos);
     }
+
+    internal static bool HasAvailableUpdates(IEnumerable<Repo> repositories) =>
+        repositories.Any(repo => repo.HasRelease && !repo.IsUpToDate);
     
     internal void InitializeTrayIcon()
     {
@@ -338,27 +367,9 @@ public partial class App : Application
 
         _trayIcon.Menu = [];
 
-        NativeMenuItem updateAllItem = new("Update All");
-        updateAllItem.Click += async (_, _) =>
-        {
-            await RunDownloadsAsync(cancellationToken => UpdateManager.UpdateReposAsync(UpdateManager.Repos,
-                DownloadStatusViewModel.LogStatus, DownloadStatusViewModel.LogProgress,
-                operationProgress: DownloadStatusViewModel.ReportProgress, cancellationToken: cancellationToken),
-                UpdateManager.Repos.Where(repo => !repo.ExcludedFromDownloadAll && !repo.IsUpToDate));
-            FileManager.SaveRepos();
-        };
-
-        NativeMenuItem separatorItem = new NativeMenuItemSeparator();
-        
         NativeMenuItem quitItem = new ("Quit");
-        quitItem.Click += async (_, _) =>
-        {
-            await Logger.LogI("Application quit requested");
-            Environment.Exit(0);
-        };
+        quitItem.Click += async (_, _) => await QuitAsync();
         
-        _trayIcon.Menu.Add(updateAllItem);
-        _trayIcon.Menu.Add(separatorItem);
         _trayIcon.Menu.Add(quitItem);
 
         // Avalonia creates the native tray icon only when it is attached to the application.

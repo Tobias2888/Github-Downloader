@@ -17,7 +17,8 @@ public class AppSettings
     
     public WindowState WindowState { get; set; } = WindowState.Maximized;
     public bool AutoCheckForUpdates { get; set; } = true;
-    public int CheckForUpdatesInterval { get; set; } = 5;
+    public const int DefaultCheckForUpdatesInterval = 5;
+    public int CheckForUpdatesInterval { get; set; } = DefaultCheckForUpdatesInterval;
     public string GlobalDownloadPath { get; set; } = DirectoryHelper.GetUserDirPath();
     public string DefaultAssetRule { get; set; } = AssetSelection.GetDefaultRule();
     public int? LocalInstallerVersionsToKeep { get; set; } = LocalInstallerRetention.DefaultVersionsToKeep;
@@ -40,6 +41,8 @@ public class AppSettings
                 AppSettings settings = JsonSerializer.Deserialize<AppSettings>(jsonString) ?? new();
                 settings.DefaultAssetRule ??= AssetSelection.GetDefaultRule();
                 settings.Notifications ??= new();
+                // A timer interval of zero or less is invalid; the settings UI and import never allow it.
+                if (settings.CheckForUpdatesInterval <= 0) settings.CheckForUpdatesInterval = DefaultCheckForUpdatesInterval;
                 if (settings.LocalInstallerVersionsToKeep < 0) settings.LocalInstallerVersionsToKeep = LocalInstallerRetention.DefaultVersionsToKeep;
                 if (writeLogs) Logger.LogI("Application settings loaded");
                 return settings;

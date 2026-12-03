@@ -21,7 +21,6 @@ public sealed class ConfigurationArchiveTests : IDisposable
     [InlineData(".tar.gz", InstallerExportMode.None, 0)]
     [InlineData(".tar.gz", InstallerExportMode.Newest, 2)]
     [InlineData(".tar.gz", InstallerExportMode.All, 4)]
-    [InlineData(".tag.gz", InstallerExportMode.Newest, 2)]
     public void RoundTripRestoresConfigsAndSelectedInstallersAfterOriginalIsRemoved(string extension, InstallerExportMode mode, int expected)
     {
         string source = Path.Combine(_root, "source");

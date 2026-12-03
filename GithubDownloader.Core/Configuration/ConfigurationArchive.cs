@@ -80,8 +80,7 @@ public static class ConfigurationArchive
         }
     }
 
-    public static bool IsTarGzip(string path) => path.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)
-        || path.EndsWith(".tag.gz", StringComparison.OrdinalIgnoreCase);
+    public static bool IsTarGzip(string path) => path.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase);
 
     public static void Import(string source, string dataDirectory, Action<string>? validateSettings = null)
     {

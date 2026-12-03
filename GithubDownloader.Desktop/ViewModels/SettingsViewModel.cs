@@ -405,7 +405,7 @@ public class SettingsViewModel : ViewModelBase
     private static readonly FilePickerFileType[] ArchiveFileTypes =
     [
         new("ZIP archive") { Patterns = ["*.zip"] },
-        new("Gzip compressed TAR archive") { Patterns = ["*.tar.gz", "*.tag.gz"] }
+        new("Gzip compressed TAR archive") { Patterns = ["*.tar.gz"] }
     ];
 
     public async Task ExportConfig(Visual visual)
@@ -456,7 +456,7 @@ public class SettingsViewModel : ViewModelBase
             {
                 Title = "Import Configuration",
                 AllowMultiple = false,
-                FileTypeFilter = [new("Configuration files") { Patterns = ["*.zip", "*.tar.gz", "*.tag.gz", "*.json"] }]
+                FileTypeFilter = [new("Configuration files") { Patterns = ["*.zip", "*.tar.gz", "*.json"] }]
             });
             if (files.Count == 0) return;
             string path = files[0].Path.LocalPath;

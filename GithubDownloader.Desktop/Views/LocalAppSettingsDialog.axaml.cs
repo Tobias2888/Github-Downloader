@@ -65,21 +65,30 @@ public partial class LocalAppSettingsDialog : Window
             });
             if (files.Count == 0) return;
             string path = files[0].TryGetLocalPath() ?? throw new IOException("Choose an icon stored on this computer.");
-            if (ApplicationInstance.DownloadStatusViewModel.IsUpdating) return;
-            await ApplicationInstance.DownloadStatusViewModel.RunAsync(async () =>
+            if (ApplicationInstance.DownloadStatusViewModel.IsUpdating)
+            {
+                ShowStatus("Wait for the current operation to finish, then choose the icon again.", success: false);
+                return;
+            }
+            // RunAsync reports failures in the status window and returns false instead of throwing.
+            bool updated = await ApplicationInstance.DownloadStatusViewModel.RunAsync(async () =>
             {
                 await _manager.SetArchiveIconAsync(_app, path, ApplicationInstance.DownloadStatusViewModel.LogProgress);
                 return true;
             }, "Change archive app icon");
-            SettingsStatus.Text = "Icon updated.";
-            SettingsStatus.Foreground = Avalonia.Media.Brushes.LightGreen;
-            SettingsStatus.IsVisible = true;
+            ShowStatus(updated ? "Icon updated." : "Could not change the archive app icon. See the operation status for details.", updated);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            SettingsStatus.Text = $"Could not change the archive app icon: {exception.Message}";
-            SettingsStatus.IsVisible = true;
+            ShowStatus($"Could not change the archive app icon: {exception.Message}", success: false);
         }
+    }
+
+    private void ShowStatus(string text, bool success)
+    {
+        SettingsStatus.Text = text;
+        SettingsStatus.Foreground = success ? Avalonia.Media.Brushes.LightGreen : Avalonia.Media.Brush.Parse("#FF9999");
+        SettingsStatus.IsVisible = true;
     }
 
     private void Done_OnClick(object? sender, RoutedEventArgs e) => Close();
