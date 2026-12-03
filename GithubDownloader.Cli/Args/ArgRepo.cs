@@ -6,126 +6,131 @@ namespace GithubDownloader.Cli.Args;
 
 public static class ArgRepo
 {
-    public static void Execute(string[] args)
+    /// <param name="save">Persists the repositories; replaceable so tests do not write the user's configuration.</param>
+    internal static int Execute(string[] args, TextWriter output, TextWriter error, Action? save = null)
     {
+        save ??= FileManager.SaveRepos;
+
         if (args.Length <= 1)
         {
-            Console.WriteLine("\nSpecify repository id:\n\n" +
-                              $"{AppInfo.CliName} repo (repo id)\n");
-            return;
+            return CliArgs.MissingArgument("repo (repo id)", error);
         }
 
-        int repoId = int.Parse(args[1]);
-
-        if (repoId < 0 || repoId >= UpdateManager.Repos.Count)
+        if (!CliArgs.TryParseRepoId(args[1], error, out int repoId))
         {
-            Console.WriteLine($"repo id {repoId} out of range");
-            return;
+            return CliArgs.Usage;
         }
-        
+
+        Repo repo = UpdateManager.Repos[repoId];
+
         if (args.Length <= 2)
         {
-            Repo repo = UpdateManager.Repos[repoId];
-            Console.WriteLine($"Name: {repo.Name}\n" +
-                              "Version: " + (repo.IsUpToDate
-                                  ? repo.CurrentVersion
-                                  : "\x1b[38;2;255;165;0m" + repo.CurrentVersion + " -> " + repo.Tag + "\x1b[0m") + "\n" +
-                              $"Release Channel: {repo.ReleaseChannel}\n" +
-                              (repo.HasRelease ? "" : $"{repo.ReleaseStatus}\n") +
-                              $"Release Date: {repo.ReleaseDate}\n" +
-                              $"Download Path: {repo.DownloadPath}\n" +
-                              $"Selected Asset: {repo.SelectedAssetName}\n" +
-                              $"Asset Rule: {repo.AssetRule}\n" +
-                              $"Asset Selection: {repo.AssetSelectionStatus}"
-                              );
-            return;
+            output.WriteLine($"Name: {repo.Name}\n" +
+                             "Version: " + (repo.IsUpToDate
+                                 ? repo.CurrentVersion
+                                 : "\x1b[38;2;255;165;0m" + repo.CurrentVersion + " -> " + repo.Tag + "\x1b[0m") + "\n" +
+                             $"Release Channel: {repo.ReleaseChannel}\n" +
+                             (repo.HasRelease ? "" : $"{repo.ReleaseStatus}\n") +
+                             $"Release Date: {repo.ReleaseDate}\n" +
+                             $"Download Path: {repo.DownloadPath}\n" +
+                             $"Selected Asset: {repo.SelectedAssetName}\n" +
+                             $"Asset Rule: {repo.AssetRule}\n" +
+                             $"Asset Selection: {repo.AssetSelectionStatus}");
+            return CliArgs.Success;
         }
 
         switch (args[2])
         {
             case "set-asset":
+            {
                 if (args.Length <= 3)
                 {
-                    Console.WriteLine("\nSpecify asset id:\n\n" +
-                                      $"{AppInfo.CliName} repo set-asset (asset id)\n");
-                    return;
+                    return CliArgs.MissingArgument($"repo {repoId} set-asset (asset id)", error);
                 }
 
-                int assetId = int.Parse(args[3]);
-                if (assetId < 0 || assetId >= UpdateManager.Repos[repoId].AssetNames.Count)
+                if (!CliArgs.TryParseIndex(args[3], repo.AssetNames.Count, "asset id",
+                        $"{AppInfo.CliName} list assets {repoId}", error, out int assetId))
                 {
-                    Console.WriteLine($"asset id {assetId} out of range");
-                    return;
+                    return CliArgs.Usage;
                 }
 
-                UpdateManager.Repos[repoId].AssetRule = "";
-                UpdateManager.Repos[repoId].DownloadAssetIndex = assetId;
-                FileManager.SaveRepos();
-                break;
+                repo.AssetRule = "";
+                repo.DownloadAssetIndex = assetId;
+                save();
+                return CliArgs.Success;
+            }
 
             case "set-asset-rule":
                 if (args.Length <= 3)
                 {
-                    Console.WriteLine($"Specify a filename or glob: {AppInfo.CliName} repo {repoId} set-asset-rule \"*linux*x64*.AppImage\"");
-                    return;
+                    return CliArgs.MissingArgument($"repo {repoId} set-asset-rule \"*linux*x64*.AppImage\"", error);
                 }
-                Repo ruleRepo = UpdateManager.Repos[repoId];
-                ruleRepo.AssetRule = args[3];
-                FileManager.SaveRepos();
-                Console.WriteLine(ruleRepo.AssetSelectionStatus);
-                foreach (string match in ruleRepo.AssetRuleMatches) Console.WriteLine($"  {match}");
-                break;
+
+                repo.AssetRule = args[3];
+                save();
+                output.WriteLine(repo.AssetSelectionStatus);
+                foreach (string match in repo.AssetRuleMatches) output.WriteLine($"  {match}");
+                return CliArgs.Success;
 
             case "clear-asset-rule":
-                UpdateManager.Repos[repoId].AssetRule = "";
-                FileManager.SaveRepos();
-                Console.WriteLine(UpdateManager.Repos[repoId].AssetSelectionStatus);
-                break;
-                    
+                repo.AssetRule = "";
+                save();
+                output.WriteLine(repo.AssetSelectionStatus);
+                return CliArgs.Success;
+
             case "set-channel":
                 if (args.Length != 4 || args[3] is not ("stable" or "prerelease"))
                 {
-                    Console.WriteLine($"Usage: {AppInfo.CliName} repo {repoId} set-channel stable|prerelease");
-                    return;
+                    return CliArgs.MissingArgument($"repo {repoId} set-channel stable|prerelease", error);
                 }
-                UpdateManager.Repos[repoId].IncludePrereleases = args[3] == "prerelease";
-                FileManager.SaveRepos();
-                Console.WriteLine($"Channel: {UpdateManager.Repos[repoId].ReleaseChannel}. Run check to refresh releases; use update to install.");
-                break;
+
+                repo.IncludePrereleases = args[3] == "prerelease";
+                save();
+                output.WriteLine($"Channel: {repo.ReleaseChannel}. Run check to refresh releases; use update to install.");
+                return CliArgs.Success;
 
             case "set-version":
+            {
                 if (args.Length <= 3)
                 {
-                    Console.WriteLine("\nSpecify version:\n\n" +
-                                      $"{AppInfo.CliName} repo set-version (version)\n");
-                    return;
+                    return CliArgs.MissingArgument($"repo {repoId} set-version (version)", error);
                 }
-                        
-                string version = args[3];
-                UpdateManager.Repos[repoId].TargetTag = version;
-                FileManager.SaveRepos();
-                        
-                break;
-            
-            case "set-downloadpath":
-                if (args.Length <= 3)
-                {
-                    Console.WriteLine("\nSpecify download-path:\n\n" +
-                                      $"{AppInfo.CliName} repo set-downloadpath (downloadpath)\n");
-                    return;
-                }
-                
-                string downloadpath = args[3];
-                if (!Directory.Exists(downloadpath))
-                {
-                    Console.WriteLine($"Download path {downloadpath} does not exist");
-                    return;
-                }
-                UpdateManager.Repos[repoId].DownloadPath = args[3];
-                FileManager.SaveRepos();
-                
-                break;
-        }
 
+                string version = args[3];
+                if (!repo.Tags.Contains(version))
+                {
+                    error.WriteLine($"Version '{version}' not found. Run {AppInfo.CliName} check {repoId} to refresh, " +
+                                    $"then {AppInfo.CliName} list versions {repoId} to see available versions.");
+                    return CliArgs.Usage;
+                }
+
+                repo.TargetTag = version;
+                save();
+                return CliArgs.Success;
+            }
+
+            case "set-downloadpath":
+            {
+                if (args.Length <= 3)
+                {
+                    return CliArgs.MissingArgument($"repo {repoId} set-downloadpath (path)", error);
+                }
+
+                // Store an absolute path: a relative one would resolve against wherever ghd runs next.
+                string downloadPath = Path.GetFullPath(args[3]);
+                if (!Directory.Exists(downloadPath))
+                {
+                    error.WriteLine($"Download path {downloadPath} does not exist");
+                    return CliArgs.Failure;
+                }
+
+                repo.DownloadPath = downloadPath;
+                save();
+                return CliArgs.Success;
+            }
+
+            default:
+                return CliArgs.UnknownCommand($"repo {repoId} {args[2]}", error);
+        }
     }
 }

@@ -1,14 +1,15 @@
 using GithubDownloader.Core;
+using GithubDownloader.Core.Models;
 
 namespace GithubDownloader.Cli.Args;
 
 public static class ArgList
 {
-    public static void Execute(string[] args)
+    internal static int Execute(string[] args, TextWriter output, TextWriter error)
     {
         if (args.Length <= 1)
         {
-            return;
+            return CliArgs.MissingArgument("list repos|assets|versions", error);
         }
 
         switch (args[1])
@@ -16,83 +17,58 @@ public static class ArgList
             case "repos":
                 for (int i = 0; i < UpdateManager.Repos.Count; i++)
                 {
-                    Console.WriteLine($"{i} - {UpdateManager.Repos[i]}");
+                    output.WriteLine($"{i} - {UpdateManager.Repos[i]}");
                 }
 
-                break;
+                return CliArgs.Success;
 
             case "assets":
             {
                 if (args.Length <= 2)
                 {
-                    Console.WriteLine("\nSpecify repository id:\n\n" +
-                                      $"{AppInfo.CliName} list assets (repo id)\n");
-                    return;
+                    return CliArgs.MissingArgument("list assets (repo id)", error);
                 }
-                    
-                int repoId = int.Parse(args[2]);
 
-                if (repoId < 0 || repoId >= UpdateManager.Repos.Count)
+                if (!CliArgs.TryParseRepoId(args[2], error, out int repoId))
                 {
-                    Console.WriteLine($"repo id {repoId} out of range");
-                    return;
+                    return CliArgs.Usage;
                 }
 
-                for (int i = 0; i < UpdateManager.Repos[repoId].AssetNames.Count; i++)
+                Repo repo = UpdateManager.Repos[repoId];
+                for (int i = 0; i < repo.AssetNames.Count; i++)
                 {
-                    string assetName = UpdateManager.Repos[repoId].AssetNames[i];
-                    if (i == UpdateManager.Repos[repoId].DownloadAssetIndex)
-                    {
-                        Console.Write("\x1b[32m");
-                    }
-
-                    Console.WriteLine(i + " - " + assetName);
-                    if (i == UpdateManager.Repos[repoId].DownloadAssetIndex)
-                    {
-                        Console.Write("\x1b[0m");
-                    }
+                    bool selected = i == repo.DownloadAssetIndex;
+                    output.WriteLine((selected ? "\x1b[32m" : "") + i + " - " + repo.AssetNames[i] + (selected ? "\x1b[0m" : ""));
                 }
 
-                break;
+                return CliArgs.Success;
             }
 
             case "versions":
             {
                 if (args.Length <= 2)
                 {
-                    Console.WriteLine("\nSpecify repository id:\n\n" +
-                                      $"{AppInfo.CliName} list assets (repo id)\n");
-                    return;
+                    return CliArgs.MissingArgument("list versions (repo id)", error);
                 }
-                    
-                int repoId = int.Parse(args[2]);
 
-                if (repoId < 0 || repoId >= UpdateManager.Repos.Count)
+                if (!CliArgs.TryParseRepoId(args[2], error, out int repoId))
                 {
-                    Console.WriteLine($"repo id {repoId} out of range");
-                    return;
+                    return CliArgs.Usage;
                 }
 
-                for (int i = UpdateManager.Repos[repoId].Tags.Count - 1; i >= 0; i--)
+                Repo repo = UpdateManager.Repos[repoId];
+                for (int i = repo.Tags.Count - 1; i >= 0; i--)
                 {
-                    string curTag = UpdateManager.Repos[repoId].Tags[i];
-                    if (curTag == UpdateManager.Repos[repoId].TargetTag)
-                    {
-                        Console.Write("\x1b[32m");
-                    }
-
-                    Console.WriteLine(curTag);
-                    if (curTag == UpdateManager.Repos[repoId].TargetTag)
-                    {
-                        Console.Write("\x1b[0m");
-                    }
+                    string curTag = repo.Tags[i];
+                    bool selected = curTag == repo.TargetTag;
+                    output.WriteLine((selected ? "\x1b[32m" : "") + curTag + (selected ? "\x1b[0m" : ""));
                 }
-                break;
+
+                return CliArgs.Success;
             }
 
             default:
-                Console.WriteLine("Not a valid command");
-                break;
+                return CliArgs.UnknownCommand($"list {args[1]}", error);
         }
     }
 }

@@ -14,24 +14,40 @@ public static class Program
 {
     private static async Task Main(string[] args)
     {
-        // Reading history must not initialize repositories, contact GitHub, or clear a shared cache.
-        if (args.Length > 0 && args[0] == "history")
+        Environment.ExitCode = await RunAsync(args);
+    }
+
+    private static async Task<int> RunAsync(string[] args)
+    {
+        // Help and version need no state; answering them early also keeps them from touching the shared cache.
+        if (args.Length == 0 || args[0] is "-h" or "--help")
         {
-            Environment.ExitCode = ArgHistory.Execute(args, Console.Out, Console.Error);
-            return;
+            ShowHelpPage();
+            return CliArgs.Success;
         }
-        // Hand off before loading CLI state, which also clears the shared download cache.
-        if (args.Length > 0 && args[0] == "--gui")
+
+        if (args[0] is "-v" or "--version")
+        {
+            Console.WriteLine(AppInfo.Version);
+            return CliArgs.Success;
+        }
+
+        // Reading history must not initialize repositories, contact GitHub, or clear a shared cache.
+        if (args[0] == "history")
+        {
+            return ArgHistory.Execute(args, Console.Out, Console.Error);
+        }
+        // Hand off before loading CLI state.
+        if (args[0] == "--gui")
         {
             if (args.Length != 1)
             {
+                // Exit code 1 is the established contract for this entry point.
                 Console.Error.WriteLine("Usage: ghd --gui");
-                Environment.ExitCode = 1;
-                return;
+                return CliArgs.Failure;
             }
 
-            Environment.ExitCode = DesktopLauncher.Launch();
-            return;
+            return DesktopLauncher.Launch();
         }
 
         Logger.LogDir = Path.Join(DirectoryHelper.GetAppDataDirPath(), "github-downloader", "logs");
@@ -43,11 +59,10 @@ public static class Program
         await Logger.CreateFileAsync();
         
         // Local installs need neither repository refresh nor shared-cache clearing.
-        if (args.Length > 0 && args[0] == "install-local")
+        if (args[0] == "install-local")
         {
             UpdateManager.CurPlatform = Platform.Terminal;
-            Environment.ExitCode = await ArgInstallLocal.ExecuteAsync(args, Console.Out, Console.Error);
-            return;
+            return await ArgInstallLocal.ExecuteAsync(args, Console.Out, Console.Error);
         }
 
         if (!SecretsManager.Initialized)
@@ -56,33 +71,16 @@ public static class Program
         }
         
         UpdateManager.CurPlatform = Platform.Terminal;
-        
-        await FileManager.LoadRepos();
 
-        if (args.Length == 0)
-        {
-            ShowHelpPage();
-            return;
-        }
+        // Only commands that download use the cache; the others must not delete files that a
+        // running desktop or web instance may still be downloading.
+        await FileManager.LoadRepos(clearCache: UsesDownloadCache(args[0]));
 
         switch (args[0])
         {
-            case "-h":
-            case "--help":
-                ShowHelpPage();
-                break;
-            
-            case "-v":
-            case "--version":
-                Console.WriteLine(AppInfo.Version);
-                break;
-
             case "list":
-            {
                 _ = Logger.LogI("CLI action: list");
-                ArgList.Execute(args);
-                break;
-            }
+                return ArgList.Execute(args, Console.Out, Console.Error);
 
             case "add":
             {
@@ -91,25 +89,21 @@ public static class Program
                 switch (args.Length)
                 {
                     case 2:
-                        string repoUrl = args[1];
-                        repo = await UpdateManager.AddRepo(repoUrl);
+                        repo = await UpdateManager.AddRepo(args[1]);
                         break;
 
                     case 3:
-                        string publisherName = args[1];
-                        string repoName = args[2];
-                        repo = await UpdateManager.AddRepo(publisherName, repoName);
+                        repo = await UpdateManager.AddRepo(args[1], args[2]);
                         break;
 
                     default:
-                        Console.WriteLine("Invalid arguments");
-                        return;
+                        return CliArgs.MissingArgument("add (repo link) | add (publisher name) (repo name)", Console.Error);
                 }
 
                 if (repo == null)
                 {
-                    Console.WriteLine("Failed to find repo");
-                    return;
+                    Console.Error.WriteLine("Failed to find repo");
+                    return CliArgs.Failure;
                 }
 
                 Console.WriteLine("Added repo");
@@ -118,162 +112,151 @@ public static class Program
 
                 UpdateManager.Repos.Add(repo);
                 FileManager.SaveRepos();
-                break;
+                return CliArgs.Success;
             }
 
             case "check":
             {
                 _ = Logger.LogI("CLI action: check");
-                int repoId = -1;
-                if (args.Length > 1)
+                if (args.Length > 2)
                 {
-                    repoId = int.Parse(args[1]);
-                    
-                    if (repoId < 0 || repoId >= UpdateManager.Repos.Count)
-                    {
-                        Console.WriteLine($"repo id {repoId} out of range");
-                        return;
-                    }
+                    return CliArgs.MissingArgument("check [repo id]", Console.Error);
                 }
 
-                if (repoId < 0)
+                List<Repo> checkedRepos;
+                if (args.Length == 2)
                 {
-                    await UpdateManager.SearchForUpdates(UpdateManager.Repos, Console.WriteLine);
+                    if (!CliArgs.TryParseRepoId(args[1], Console.Error, out int repoId))
+                    {
+                        return CliArgs.Usage;
+                    }
+
+                    checkedRepos = [UpdateManager.Repos[repoId]];
+                    await UpdateManager.SearchForUpdates(checkedRepos[0], Console.WriteLine);
                 }
                 else
                 {
-                    await UpdateManager.SearchForUpdates(UpdateManager.Repos[repoId], Console.WriteLine);
+                    checkedRepos = UpdateManager.Repos.ToList();
+                    await UpdateManager.SearchForUpdates(UpdateManager.Repos, Console.WriteLine);
                 }
                 FileManager.SaveRepos();
-                
-                int count = 0;
-                UpdateManager.Repos.ToList().ForEach(repo =>
-                {
-                    if (!repo.IsUpToDate)
-                    {
-                        count++;
-                    }
-                });
-                Console.WriteLine($"{count} updates available execute {AppInfo.CliName} list to view details");
-                break;
+
+                int count = checkedRepos.Count(repo => !repo.IsUpToDate);
+                Console.WriteLine($"{count} updates available execute {AppInfo.CliName} list repos to view details");
+                return CliArgs.Success;
             }
 
             case "update":
-            {
                 _ = Logger.LogI("CLI action: update");
-                if (args.Length <= 1)
-                {
-                    return;
-                }
+                return await UpdateAsync(args, reinstall: false);
 
-                if (args[1] == "--all")
-                {
-                    await UpdateManager.SearchForUpdates(UpdateManager.Repos, Console.WriteLine);
-                    await KdeOperationNotification.RunAsync("Updating repositories",
-                        (status, transfer, token) => UpdateManager.UpdateReposAsync(UpdateManager.Repos,
-                            status, status, operationProgress: transfer, cancellationToken: token), Console.WriteLine);
-                    FileManager.SaveRepos();
-                    return;
-                }
-
-                int repoId = int.Parse(args[1]);
-
-                await UpdateManager.SearchForUpdates(UpdateManager.Repos[repoId], Console.WriteLine);
-                await KdeOperationNotification.RunAsync($"Updating {UpdateManager.Repos[repoId].Name}",
-                    (status, transfer, token) => UpdateManager.UpdateRepo(UpdateManager.Repos[repoId],
-                        status, status, operationProgress: transfer, cancellationToken: token), Console.WriteLine);
-                FileManager.SaveRepos();
-
-                break;
-            }
-            
             case "reinstall":
-            {
                 _ = Logger.LogI("CLI action: reinstall");
-                if (args.Length <= 1)
-                {
-                    return;
-                }
+                return await UpdateAsync(args, reinstall: true);
 
-                if (args[1] == "--all")
-                {
-                    await UpdateManager.SearchForUpdates(UpdateManager.Repos, Console.WriteLine);
-                    await KdeOperationNotification.RunAsync("Reinstalling repositories",
-                        (status, transfer, token) => UpdateManager.UpdateReposAsync(UpdateManager.Repos,
-                            status, status, true, operationProgress: transfer, cancellationToken: token), Console.WriteLine);
-                    FileManager.SaveRepos();
-                    return;
-                }
-
-                int repoId = int.Parse(args[1]);
-
-                await UpdateManager.SearchForUpdates(UpdateManager.Repos[repoId], Console.WriteLine);
-                await KdeOperationNotification.RunAsync($"Reinstalling {UpdateManager.Repos[repoId].Name}",
-                    (status, transfer, token) => UpdateManager.UpdateRepo(UpdateManager.Repos[repoId],
-                        status, status, true, operationProgress: transfer, cancellationToken: token), Console.WriteLine);
-                FileManager.SaveRepos();
-
-                break;
-            }
-                
             case "repo":
-            {
                 _ = Logger.LogI("CLI action: repo");
-                ArgRepo.Execute(args);
-                break;
-            }
+                return ArgRepo.Execute(args, Console.Out, Console.Error);
 
             case "remove":
             {
                 _ = Logger.LogI("CLI action: remove");
-                if (args.Length <= 1)
+                if (args.Length != 2)
                 {
-                    return;
+                    return CliArgs.MissingArgument("remove (repo id)", Console.Error);
                 }
 
-                int repoId = int.Parse(args[1]);
-
-                if (repoId < 0 || repoId >= UpdateManager.Repos.Count)
+                if (!CliArgs.TryParseRepoId(args[1], Console.Error, out int repoId))
                 {
-                    Console.WriteLine($"repo id {repoId} out of range");
-                    return;
+                    return CliArgs.Usage;
                 }
                 
                 UpdateManager.Repos.RemoveAt(repoId);
                 FileManager.SaveRepos();
-                break;
+                return CliArgs.Success;
             }
             
             case "pat":
                 if (args.Length <= 1)
                 {
-                    return;
+                    return CliArgs.MissingArgument("pat set [personal access token] | pat remove", Console.Error);
                 }
 
                 switch (args[1])
                 {
                     case "set":
-                        if (args.Length <= 2)
+                    {
+                        if (args.Length > 3)
                         {
-                            Console.WriteLine($"Specify personal access token: {AppInfo.CliName} pat set (personal access token)");
-                            return;
+                            return CliArgs.MissingArgument("pat set [personal access token]", Console.Error);
+                        }
+
+                        string? token = ArgPat.ReadToken(args, Console.IsInputRedirected, Console.In, ArgPat.ReadHidden);
+                        if (token == null)
+                        {
+                            Console.Error.WriteLine("No personal access token entered; nothing was saved.");
+                            return CliArgs.Usage;
                         }
                         
                         _ = Logger.LogI("Saving personal access token");
-                        SecretsManager.StoreSecret("pat", args[2]);
-                        break;
+                        SecretsManager.StoreSecret("pat", token);
+                        Console.WriteLine("Personal access token saved.");
+                        return CliArgs.Success;
+                    }
                     
                     case "remove":
                         _ = Logger.LogI("Removing personal access token");
                         SecretsManager.ClearSecret("pat");
-                        break;
+                        return CliArgs.Success;
+
+                    default:
+                        return CliArgs.UnknownCommand($"pat {args[1]}", Console.Error);
                 }
-                break;
             
             default:
-                Console.WriteLine("invalid arguments");
-                break;
+                return CliArgs.UnknownCommand(args[0], Console.Error);
         }
+    }
+
+    internal static bool UsesDownloadCache(string command) => command is "update" or "reinstall";
+
+    private static async Task<int> UpdateAsync(string[] args, bool reinstall)
+    {
+        string command = reinstall ? "reinstall" : "update";
+        if (args.Length != 2)
+        {
+            return CliArgs.MissingArgument($"{command} --all | {command} (repo id)", Console.Error);
+        }
+
+        bool success;
+        if (args[1] == "--all")
+        {
+            await UpdateManager.SearchForUpdates(UpdateManager.Repos, Console.WriteLine);
+            success = await KdeOperationNotification.RunAsync(reinstall ? "Reinstalling repositories" : "Updating repositories",
+                (status, transfer, token) => UpdateManager.UpdateReposAsync(UpdateManager.Repos,
+                    status, status, reinstall, operationProgress: transfer, cancellationToken: token), Console.WriteLine);
+        }
+        else
+        {
+            if (!CliArgs.TryParseRepoId(args[1], Console.Error, out int repoId))
+            {
+                return CliArgs.Usage;
+            }
+
+            Repo repo = UpdateManager.Repos[repoId];
+            await UpdateManager.SearchForUpdates(repo, Console.WriteLine);
+            success = await KdeOperationNotification.RunAsync($"{(reinstall ? "Reinstalling" : "Updating")} {repo.Name}",
+                (status, transfer, token) => UpdateManager.UpdateRepo(repo,
+                    status, status, reinstall, operationProgress: transfer, cancellationToken: token), Console.WriteLine);
+        }
+
+        FileManager.SaveRepos();
+        if (!success)
+        {
+            Console.Error.WriteLine($"{(reinstall ? "Reinstall" : "Update")} failed. See the log for details.");
+        }
+
+        return success ? CliArgs.Success : CliArgs.Failure;
     }
 
     private static void ShowHelpPage()
@@ -302,7 +285,7 @@ public static class Program
                             repo (repo id) set-version (version) - Select specific version to download from repository
                             repo (repo id) set-downloadpath (path) - Select specific download path
                             add (repo link) - Add a repository with github-link of repository
-                            add add (publisher name) (repo name) - Add a repository with publisher-name and repository-name
+                            add (publisher name) (repo name) - Add a repository with publisher-name and repository-name
                             remove (repo id) - Remove repository by id
                             check - Check for available updates
                             check (repo id) - Check for available updates of specific repository
@@ -310,7 +293,8 @@ public static class Program
                             update (repo id) - Update specific repository by id
                             reinstall --all - Reinstall all repositories
                             reinstall (repo id) - Reinstall specific repository by id
-                            pat set (pat) - Set a personal access token to access private repositories and increase rate-limit
+                            pat set - Set a personal access token to access private repositories and increase rate-limit;
+                                      prompts without echo, or reads it from stdin (e.g. pass show github | {{AppInfo.CliName}} pat set)
                             pat remove - Remove personal access token
 
                            """);

@@ -44,7 +44,11 @@ public static class FileManager
         }
     }
 
-    public static async Task LoadRepos(bool refreshDetails = true)
+    /// <param name="clearCache">
+    /// Clears the shared download cache. Pass false for read-only callers, which must not delete
+    /// files another running instance may still be downloading.
+    /// </param>
+    public static async Task LoadRepos(bool refreshDetails = true, bool clearCache = true)
     {
         _ = Logger.LogI("Repository configuration load started");
         try
@@ -53,7 +57,10 @@ public static class FileManager
             DirectoryHelper.CreateDir(CachePath);
             DirectoryHelper.CreateDir(AppImagesPath);
 
-            ClearCache();
+            if (clearCache)
+            {
+                ClearCache();
+            }
 
             if (File.Exists(ReposConfigFilePath))
             {
