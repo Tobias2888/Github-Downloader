@@ -220,6 +220,7 @@ public partial class App : Application
         Logger.LogFirstChance = true;
         Logger.LogDebug = false;
         Logger.LogLevel = LogLevel.Info;
+        AppInfo.ConfigureLogHeader("desktop");
         // Retention must be configured before LoggerLib creates (and prunes) the session log.
         try
         {
@@ -233,7 +234,6 @@ public partial class App : Application
         }
         Logger.KeepLogs = MainViewModel.AppSettings.LogsToKeep;
         await Logger.CreateFileAsync();
-        _ = Logger.LogI("Mode: avalonia-desktop-app");
         _ = Logger.LogI("Application settings loaded");
         await InitializeRepositoriesAsync(Program.DesktopActivation,
             async () =>

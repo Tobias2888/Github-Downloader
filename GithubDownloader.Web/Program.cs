@@ -18,8 +18,8 @@ Logger.LogToTerminal = false;
 Logger.LogFirstChance = true;
 Logger.LogDebug = false;
 Logger.LogLevel = LoggerLib.LogLevel.Info;
+AppInfo.ConfigureLogHeader("web");
 await Logger.CreateFileAsync();
-_ = Logger.LogI("Mode: web");
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>

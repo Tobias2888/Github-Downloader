@@ -39,8 +39,8 @@ public static class Program
         Logger.LogFirstChance = true;
         Logger.LogDebug = false;
         Logger.LogLevel = LogLevel.Info;
+        AppInfo.ConfigureLogHeader("cli");
         await Logger.CreateFileAsync();
-        _ = Logger.LogI("Mode: cli");
         
         // Local installs need neither repository refresh nor shared-cache clearing.
         if (args.Length > 0 && args[0] == "install-local")
