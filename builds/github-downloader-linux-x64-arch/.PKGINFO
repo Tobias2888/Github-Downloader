@@ -1,11 +1,11 @@
 pkgname = github-downloader
 pkgbase = github-downloader
-pkgver = 3.8.1-1
+pkgver = 3.8.2-1
 pkgdesc = GitHub Downloader
 url = https://github.com/DEIN_USERNAME/Github-Downloader
-builddate = 1796325595
+builddate = 1796413918
 packager = Tobias Hofinger <github.flashy834@passmail.net>
-size = 106063905
+size = 106064645
 arch = x86_64
 license = MIT
 depend = glibc

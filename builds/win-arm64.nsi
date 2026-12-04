@@ -1,7 +1,7 @@
 !define APPNAME "Github-Downloader"
 !define COMPANY "tobias2888"
 !define EXE "Github-Downloader.exe"
-!define VERSION "3.8.1"
+!define VERSION "3.8.2"
 
 Name "${APPNAME}"
 OutFile "release-assets/${APPNAME}-Setup-arm64-${VERSION}.exe"
