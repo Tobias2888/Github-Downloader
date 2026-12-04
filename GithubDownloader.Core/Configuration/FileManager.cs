@@ -24,17 +24,12 @@ public static class FileManager
         _ = Logger.LogD("Repository configuration save started");
         try
         {
-            if (!File.Exists(ReposConfigFilePath))
-            {
-                FileHelper.Create(ReposConfigFilePath);
-            }
-
             string jsonString = JsonSerializer.Serialize(UpdateManager.Repos, new JsonSerializerOptions
             {
                 WriteIndented = true
             });
 
-            File.WriteAllText(ReposConfigFilePath, jsonString);
+            AtomicFile.WriteAllText(ReposConfigFilePath, jsonString);
             _ = Logger.LogD("Repository configuration save completed");
         }
         catch (Exception exception)

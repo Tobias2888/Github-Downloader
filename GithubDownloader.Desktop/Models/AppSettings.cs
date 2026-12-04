@@ -68,7 +68,7 @@ public class AppSettings
                 WriteIndented = true
             });
             Directory.CreateDirectory(FileManager.AppdataPath);
-            File.WriteAllText(_appSettingsFilePath, jsonString);
+            AtomicFile.WriteAllText(_appSettingsFilePath, jsonString);
             _ = Logger.LogD("Application settings saved");
         }
         catch (Exception exception)
