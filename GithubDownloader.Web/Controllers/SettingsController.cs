@@ -1,3 +1,4 @@
+using GithubDownloader.Core.Diagnostics;
 using LoggerLib;
 using Microsoft.AspNetCore.Mvc;
 using GithubDownloader.Web.DTOs;
@@ -59,6 +60,30 @@ public class SettingsController : ControllerBase
     {
         await _service.ClearPatAsync();
         return NoContent();
+    }
+
+    /// <summary>Whether anonymous crash reports are sent; null if the user has not chosen yet.</summary>
+    [HttpGet("crash-reports")]
+    [ProducesResponseType(typeof(CrashReportsResponse), StatusCodes.Status200OK)]
+    public ActionResult<CrashReportsResponse> GetCrashReports() =>
+        Ok(new CrashReportsResponse(CrashReporting.LoadConsent(), CrashReporting.ConsentQuestion, CrashReporting.ConsentDetails));
+
+    [HttpPut("crash-reports")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
+    public IActionResult SetCrashReports([FromBody] SetCrashReportsRequest request)
+    {
+        try
+        {
+            CrashReporting.SetConsent(request.Enabled);
+            return NoContent();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _ = Logger.LogE($"Failed to save crash reporting consent ({ex.GetType().Name})");
+            return StatusCode(StatusCodes.Status500InternalServerError,
+                new ErrorResponse("Failed to save crash report setting", ex.Message));
+        }
     }
 
     [HttpPost("clear-data")]

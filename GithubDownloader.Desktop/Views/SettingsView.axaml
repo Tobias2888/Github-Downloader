@@ -452,6 +452,19 @@
 
                 <Border CornerRadius="12" Padding="16" Background="#2B2B35">
                     <StackPanel Spacing="15">
+                        <TextBlock Text="Crash reports" Classes="SubTitle"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Send anonymous crash reports" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            <ToggleSwitch Name="TglCrashReports" Grid.Column="1"
+                                          IsChecked="{Binding CrashReportsEnabled, Mode=TwoWay}" OnContent="" OffContent=""/>
+                        </Grid>
+                        <TextBlock Text="{Binding CrashReportsDetails}" TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
+                        <TextBlock Text="{Binding CrashReportsStatus}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+
+                <Border CornerRadius="12" Padding="16" Background="#2B2B35">
+                    <StackPanel Spacing="15">
                         <TextBlock Text="Logs" Classes="SubTitle"/>
                         <TextBlock Text="{Binding LogsFolder}" TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
                         <Button Name="OpenLogsFolderButton" Content="Open logs folder" HorizontalAlignment="Stretch"

@@ -2,6 +2,7 @@ using GithubDownloader.Core.Configuration;
 using FileLib;
 using GithubDownloader.Cli.Args;
 using GithubDownloader.Core;
+using GithubDownloader.Core.Diagnostics;
 using GithubDownloader.Core.Models;
 using GithubDownloader.Core.Enums;
 using LoggerLib;
@@ -57,6 +58,14 @@ public static class Program
         Logger.LogLevel = LogLevel.Info;
         AppInfo.ConfigureLogHeader("cli");
         await Logger.CreateFileAsync();
+        CrashReporting.Initialize("cli");
+
+        if (args[0] == "crash-reports")
+        {
+            return ArgCrashReports.Execute(args, Console.Out, Console.Error);
+        }
+
+        ArgCrashReports.AskForConsentIfNeeded(Console.IsInputRedirected || Console.IsOutputRedirected, Console.In, Console.Out);
         
         // Local installs need neither repository refresh nor shared-cache clearing.
         if (args[0] == "install-local")
@@ -296,6 +305,8 @@ public static class Program
                             pat set - Set a personal access token to access private repositories and increase rate-limit;
                                       prompts without echo, or reads it from stdin (e.g. pass show github | {{AppInfo.CliName}} pat set)
                             pat remove - Remove personal access token
+                            crash-reports on|off - Send or stop sending anonymous crash reports
+                            crash-reports - Show whether anonymous crash reports are sent
 
                            """);
     }

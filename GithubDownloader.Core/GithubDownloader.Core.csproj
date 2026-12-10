@@ -9,6 +9,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+      <PackageReference Include="Sentry" Version="7.1.0" />
       <PackageReference Include="SharpCompress" Version="0.50.5" />
       <InternalsVisibleTo Include="GithubDownloader.Tests" />
     </ItemGroup>

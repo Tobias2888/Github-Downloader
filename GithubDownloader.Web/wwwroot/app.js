@@ -857,6 +857,29 @@
         } catch { /* keep defaults */ }
     }
 
+    async function loadCrashReports() {
+        try {
+            const status = await apiRequest('settings/crash-reports');
+            $('crashReportsDetails').textContent = status.details;
+            $('crashReportsModalDetails').textContent = status.details;
+            $('crashReportsTitle').textContent = status.question;
+            $('crashReportsToggle').checked = status.enabled === true;
+            // Asked once; dismissing the dialog without choosing asks again on the next visit.
+            if (status.enabled === null) showModal('crashReportsModal');
+        } catch { /* keep defaults */ }
+    }
+
+    async function setCrashReports(enabled) {
+        try {
+            await apiRequest('settings/crash-reports', { method: 'PUT', body: { enabled } });
+            $('crashReportsToggle').checked = enabled;
+            createToast(enabled ? 'Crash reports will be sent' : 'Crash reports will not be sent', 'success');
+        } catch (err) {
+            $('crashReportsToggle').checked = !enabled;
+            createToast(`Failed to save crash report setting: ${err.message}`, 'error');
+        }
+    }
+
     async function savePat() {
         const pat = $('patInput').value.trim();
         if (!pat) {
@@ -904,6 +927,7 @@
             renderUpdatesTable();
             renderConfigPreview();
             await loadSettingsInfo();
+        await loadCrashReports();
             await refreshHealth();
         } catch (err) {
             createToast(`Failed to clear data: ${err.message}`, 'error');
@@ -1042,6 +1066,9 @@
             input.type = input.type === 'password' ? 'text' : 'password';
         });
         $('reinstallAllBtn').addEventListener('click', reinstallAllRepos);
+        $('crashReportsToggle').addEventListener('change', (e) => setCrashReports(e.target.checked));
+        $('acceptCrashReports').addEventListener('click', () => { hideModal('crashReportsModal'); setCrashReports(true); });
+        $('declineCrashReports').addEventListener('click', () => { hideModal('crashReportsModal'); setCrashReports(false); });
         $('clearAllDataBtn').addEventListener('click', clearAllData);
 
         $('modalOverlay').addEventListener('click', () => {

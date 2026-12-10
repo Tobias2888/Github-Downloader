@@ -1,5 +1,6 @@
 using GithubDownloader.Web.Services;
 using GithubDownloader.Core;
+using GithubDownloader.Core.Diagnostics;
 using GithubDownloader.Core.Enums;
 using LoggerLib;
 using SecretsLib;
@@ -20,6 +21,7 @@ Logger.LogDebug = false;
 Logger.LogLevel = LoggerLib.LogLevel.Info;
 AppInfo.ConfigureLogHeader("web");
 await Logger.CreateFileAsync();
+CrashReporting.Initialize("web");
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
@@ -75,6 +77,20 @@ app.UseSwaggerUI(c =>
     c.RoutePrefix = "swagger";
 });
 
+// Request failures are caught by ASP.NET Core and never reach the unhandled exception handler; report them here.
+app.Use(async (context, next) =>
+{
+    try
+    {
+        await next(context);
+    }
+    catch (Exception exception)
+    {
+        CrashReporting.Capture(exception);
+        throw;
+    }
+});
+
 app.UseHttpsRedirection();
 app.UseCors();
 app.UseAuthorization();
@@ -88,6 +104,15 @@ app.UseStaticFiles(new StaticFileOptions
         ctx.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
         ctx.Context.Response.Headers.Pragma = "no-cache";
         ctx.Context.Response.Headers.Expires = "0";
+        // Report (without blocking) content security policy violations of the web UI, only with crash reporting consent.
+        if (CrashReporting.IsEnabled && ctx.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
+        {
+            ctx.Context.Response.Headers["Content-Security-Policy-Report-Only"] =
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
+                "font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; " +
+                "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; " +
+                $"report-uri {CrashReporting.SecurityReportUri}";
+        }
     }
 });
 app.MapControllers();

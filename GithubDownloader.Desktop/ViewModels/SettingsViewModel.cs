@@ -12,6 +12,7 @@ using Avalonia.Platform.Storage;
 using GithubDownloader.Desktop.Models;
 using GithubDownloader.Desktop.ViewModels;
 using GithubDownloader.Core;
+using GithubDownloader.Core.Diagnostics;
 using LoggerLib;
 
 namespace GithubDownloader.Desktop.ViewModels;
@@ -175,6 +176,35 @@ public class SettingsViewModel : ViewModelBase
             _ = Logger.LogE($"Could not open logs folder ({exception.GetType().Name})");
         }
     }
+
+    public bool CrashReportsEnabled
+    {
+        get => CrashReporting.LoadConsent() == true;
+        set
+        {
+            if (CrashReportsEnabled == value) return;
+            try
+            {
+                CrashReporting.SetConsent(value);
+                CrashReportsStatus = "";
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                CrashReportsStatus = "Could not save this setting. Check access to the app data folder.";
+                _ = Logger.LogE($"Saving crash reporting consent failed ({exception.GetType().Name})");
+            }
+            OnPropertyChanged();
+        }
+    }
+
+    public string CrashReportsDetails => CrashReporting.ConsentDetails;
+
+    public string CrashReportsStatus
+    {
+        get => _crashReportsStatus;
+        private set { _crashReportsStatus = value; OnPropertyChanged(); }
+    }
+    private string _crashReportsStatus = "";
 
     public WindowState WindowState
     {

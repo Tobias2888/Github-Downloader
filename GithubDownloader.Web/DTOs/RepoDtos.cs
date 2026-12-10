@@ -172,6 +172,16 @@ public record SettingsInfoResponse(
     int RepoCount
 );
 
+public record CrashReportsResponse(
+    bool? Enabled,
+    string Question,
+    string Details
+);
+
+public record SetCrashReportsRequest(
+    bool Enabled
+);
+
 public record ClearDataResponse(
     bool Success,
     string Message

@@ -15,6 +15,7 @@ using Avalonia.Platform;
 using Avalonia.Threading;
 using FileLib;
 using GithubDownloader.Core;
+using GithubDownloader.Core.Diagnostics;
 using GithubDownloader.Core.Models;
 using GithubDownloader.Desktop.Enums;
 using GithubDownloader.Desktop.Models;
@@ -72,6 +73,31 @@ public partial class App : Application
         _ = Logger.LogI("Showing main window");
         MainWindow.Show();
         MainWindow.Activate();
+        _ = AskForCrashReportingConsentAsync(MainWindow);
+    }
+
+    private bool _askingCrashReportingConsent;
+
+    /// <summary>Asks once, the first time the window is shown, whether anonymous crash reports may be sent.</summary>
+    private async Task AskForCrashReportingConsentAsync(Window owner)
+    {
+        if (_askingCrashReportingConsent || CrashReporting.LoadConsent() is not null) return;
+        _askingCrashReportingConsent = true;
+        try
+        {
+            bool? consent = await new Views.CrashReportingConsentDialog().ShowDialog<bool?>(owner);
+            // Closing the dialog without choosing asks again at the next start.
+            if (consent is null) return;
+            CrashReporting.SetConsent(consent.Value);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _ = Logger.LogE($"Saving crash reporting consent failed ({exception.GetType().Name})");
+        }
+        finally
+        {
+            _askingCrashReportingConsent = false;
+        }
     }
 
     public async Task<bool> RunDownloadsAsync(Func<CancellationToken, Task<bool>> operation, IEnumerable<Repo> repositories, string title = "Downloading updates")
@@ -223,6 +249,7 @@ public partial class App : Application
     private static void OnUIThreadUnhandledException(object? sender, DispatcherUnhandledExceptionEventArgs e)
     {
         _ = Logger.LogE($"Unhandled UI exception: {e.Exception.GetType().Name}");
+        CrashReporting.Capture(e.Exception);
         if (Application.Current is App app)
         {
             app.MainViewModel.SwitchPage(ViewNames.Home);
@@ -238,6 +265,7 @@ public partial class App : Application
         {
             if (Logger.HasFileBeenCreated)
                 await Logger.LogE($"Application startup failed ({exception.GetType().Name})");
+            CrashReporting.Capture(exception);
         }
     }
 
@@ -269,6 +297,7 @@ public partial class App : Application
         Logger.KeepLogs = MainViewModel.AppSettings.LogsToKeep;
         await Logger.CreateFileAsync();
         _ = Logger.LogI("Application settings loaded");
+        CrashReporting.Initialize("desktop");
         await InitializeRepositoriesAsync(Program.DesktopActivation,
             async () =>
             {

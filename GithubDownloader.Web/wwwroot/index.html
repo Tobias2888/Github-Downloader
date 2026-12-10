@@ -211,6 +211,11 @@
                         </div>
                     </div>
                     <div class="settings-card">
+                        <h3>Crash Reports</h3>
+                        <p id="crashReportsDetails"></p>
+                        <label class="history-steps"><input id="crashReportsToggle" type="checkbox">Send anonymous crash reports</label>
+                    </div>
+                    <div class="settings-card">
                         <h3>Maintenance</h3>
                         <p>Re-download and reinstall every tracked repository</p>
                         <button class="btn btn-primary" id="reinstallAllBtn">
@@ -314,6 +319,21 @@
             </div>
             <div class="modal-footer">
                 <button class="btn btn-secondary" id="closeChangelog">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="crashReportsModal" role="dialog" aria-modal="true" aria-labelledby="crashReportsTitle">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="crashReportsTitle">Send anonymous crash reports?</h3>
+            </div>
+            <div class="modal-body">
+                <p class="repo-desc" id="crashReportsModalDetails"></p>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" id="declineCrashReports">Don't send</button>
+                <button class="btn btn-primary" id="acceptCrashReports">Send crash reports</button>
             </div>
         </div>
     </div>
