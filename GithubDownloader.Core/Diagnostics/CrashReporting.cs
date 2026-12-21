@@ -1,165 +1,316 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using GithubDownloader.Core.Configuration;
 using LoggerLib;
-using Sentry;
-using Sentry.Protocol;
 
 namespace GithubDownloader.Core.Diagnostics;
 
 /// <summary>
-/// Sends anonymous crash reports to GlitchTip (Sentry protocol), only after the user agreed.
-/// The choice is stored per machine in crash-reporting.json and shared by the desktop app, CLI and web UI.
+/// Sends anonymous crash reports, and if the user chose so the app's log, to Crashdesk. Nothing is sent before
+/// the user has chosen. The choice is stored per machine and shared by the desktop app, CLI and web UI.
 /// </summary>
 public static class CrashReporting
 {
-    public const string Dsn = "https://8059b2bb73364cd9b69b14c66c62b318@glitchtip.tobias.hofinga.at/1";
-    public const string SecurityReportUri =
-        "https://glitchtip.tobias.hofinga.at/api/1/security/?glitchtip_key=8059b2bb73364cd9b69b14c66c62b318";
-
-    public const string ConsentQuestion = "Send anonymous crash reports?";
+    public const string ConsentQuestion = "Send crash reports and logs?";
     public const string ConsentDetails =
-        "GitHub Downloader can automatically send a report when it crashes or hits an unexpected error, so the problem can be fixed. " +
-        "Reports contain the error, the stack trace, the app version and your operating system. " +
-        "They do not contain your user name, computer name or personal access token, and your home folder path is removed. " +
+        "GitHub Downloader can send a report when it crashes or hits an unexpected error, so the problem can be fixed. " +
+        "Crash reports contain the error, where in the program it happened, the app version and your operating system. " +
+        "If you also send logs, they show what the app did, such as repository names, file names and download folders. " +
+        "Neither contains your user name, computer name or access token, and your home folder is replaced with ~. " +
+        "Everything goes to the Crashdesk server of GitHub Downloader, or to your own Crashdesk server if you set one. " +
         "You can change this at any time in the settings.";
 
-    private static readonly string ConsentFilePath = Path.Join(FileManager.AppdataPath, "crash-reporting.json");
-    private static readonly string HomeDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-    private static readonly Lock Gate = new();
-    private static IDisposable? _sdk;
-    private static string _startMode = "unknown";
+    /// <summary>Crashdesk's rules for a stack frame; other characters are replaced.</summary>
+    private static readonly Regex FrameCharacters = new(@"[^\w .+\-~:<>,*&()\[\]/@$]", RegexOptions.Compiled);
+    private static readonly Regex Version = new(@"^\d{1,3}\.\d{1,3}\.\d{1,3}", RegexOptions.Compiled);
+    private const string FrameMarker = "GithubDownloader";
+    private const int MaxFrames = 64;
+    private const int MaxReportsPerRun = 10;
+    private const int MaxWaitingReports = 50;
+    private static readonly TimeSpan MaxReportAge = TimeSpan.FromDays(30);
 
-    /// <summary>True while reports are being sent.</summary>
-    public static bool IsEnabled
+    private static readonly string HomeDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    private static readonly DateTime ProcessStart = DateTime.UtcNow;
+    private static readonly Lock Gate = new();
+    private static readonly HashSet<string> ReportedThisRun = [];
+    private static DiagnosticsSettings _settings = new(null, null, Guid.NewGuid().ToString("N"));
+    private static LogShipper? _logShipper;
+    private static string _startMode = "unknown";
+    private static bool _initialized;
+
+    internal static string OutboxPath => Path.Join(FileManager.AppdataPath, "crashdesk-outbox");
+
+    /// <summary>The current choice and server.</summary>
+    public static DiagnosticsSettings Settings
     {
-        get { lock (Gate) return _sdk is not null; }
+        get { lock (Gate) return _settings; }
     }
 
-    /// <summary>Returns the saved choice, or null if the user has not been asked yet.</summary>
-    public static bool? LoadConsent()
+    /// <summary>True while crash reports are sent: the user agreed and there is a server.</summary>
+    public static bool IsEnabled
+    {
+        get { lock (Gate) return _settings.Level is DiagnosticsLevel.Crashes or DiagnosticsLevel.CrashesAndLogs && _settings.Server is not null; }
+    }
+
+    /// <summary>One sentence for settings screens: what is sent, and where.</summary>
+    public static string Describe(DiagnosticsSettings settings)
+    {
+        string where = settings.CustomServer is null ? "the built-in Crashdesk server" : "your Crashdesk server";
+        if (settings.Level is DiagnosticsLevel.Crashes or DiagnosticsLevel.CrashesAndLogs && settings.Server is null)
+            return "Nothing is sent: enter a Crashdesk server.";
+        return settings.Level switch
+        {
+            DiagnosticsLevel.Crashes => $"Crash reports are sent to {where}.",
+            DiagnosticsLevel.CrashesAndLogs => $"Crash reports and logs are sent to {where}.",
+            DiagnosticsLevel.Off => "Nothing is sent.",
+            _ => "Nothing is sent until you choose."
+        };
+    }
+
+    /// <summary>Returns the saved choice, or null if the user has not chosen yet.</summary>
+    public static DiagnosticsLevel? LoadLevel() => DiagnosticsSettings.Load().Level;
+
+    /// <summary>
+    /// Starts sending, if the user agreed earlier, and sends crash reports left from earlier runs.
+    /// Call once at startup, after the logger has created its file.
+    /// </summary>
+    public static void Initialize(string startMode)
+    {
+        lock (Gate)
+        {
+            _startMode = startMode;
+            _settings = DiagnosticsSettings.Load();
+            if (_initialized) return;
+            _initialized = true;
+        }
+
+        AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+        AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+        RemoveGlitchTipCache();
+        Apply();
+    }
+
+    /// <summary>Saves the user's choice and starts or stops sending right away.</summary>
+    /// <param name="customServer">A Crashdesk address of the user's own server, or null/empty for the built-in one.</param>
+    /// <exception cref="ArgumentException">The custom server is not a Crashdesk app address; the message says why.</exception>
+    public static void Save(DiagnosticsLevel level, string? customServer)
+    {
+        string? server = null;
+        if (!string.IsNullOrWhiteSpace(customServer) && !DiagnosticsSettings.TryParseServer(customServer, out server, out string error))
+            throw new ArgumentException(error, nameof(customServer));
+
+        DiagnosticsSettings settings;
+        lock (Gate)
+        {
+            settings = DiagnosticsSettings.Load() with { Level = level, CustomServer = server };
+            Directory.CreateDirectory(FileManager.AppdataPath);
+            settings.Save();
+            _settings = settings;
+        }
+        _ = Logger.LogI($"Crash reporting set to {level}{(server is null ? "" : " with a custom server")}");
+        Apply();
+    }
+
+    /// <summary>Saves only the level, keeping the server.</summary>
+    public static void SetLevel(DiagnosticsLevel level) => Save(level, DiagnosticsSettings.Load().CustomServer);
+
+    /// <summary>Reports an exception that the app handled but that still points to a bug.</summary>
+    public static void Capture(Exception exception) => Capture(exception, waitForSending: false);
+
+    private static void Capture(Exception exception, bool waitForSending)
+    {
+        string? server;
+        string json;
+        string path;
+        lock (Gate)
+        {
+            server = _settings.Server;
+            if (!IsEnabledLocked() || server is null || ReportedThisRun.Count >= MaxReportsPerRun) return;
+            CrashReport report = CreateReport(exception, _startMode);
+            // The same error from the same place is reported once per run.
+            if (!ReportedThisRun.Add($"{report.Message}|{report.Stack[0]}")) return;
+            json = JsonSerializer.Serialize(report, CrashReport.JsonOptions);
+            path = Path.Join(OutboxPath, $"{report.Id}.json");
+        }
+
+        try
+        {
+            // Kept until Crashdesk stored it, so a report survives being offline or the process ending.
+            Directory.CreateDirectory(OutboxPath);
+            AtomicFile.WriteAllText(path, json);
+        }
+        catch (Exception writeException) when (writeException is IOException or UnauthorizedAccessException)
+        {
+            _ = Logger.LogW($"Crash report could not be saved ({writeException.GetType().Name})");
+        }
+
+        Task sending = SendOutboxAsync(server);
+        if (waitForSending) sending.Wait(TimeSpan.FromSeconds(5));
+    }
+
+    private static bool IsEnabledLocked() =>
+        _settings.Level is DiagnosticsLevel.Crashes or DiagnosticsLevel.CrashesAndLogs && _settings.Server is not null;
+
+    private static readonly SemaphoreSlim OutboxLock = new(1, 1);
+
+    /// <summary>Sends every waiting report, oldest first. Reports Crashdesk refused are dropped.</summary>
+    private static async Task SendOutboxAsync(string server)
+    {
+        if (!await OutboxLock.WaitAsync(0).ConfigureAwait(false)) return;
+        try
+        {
+            if (!Directory.Exists(OutboxPath)) return;
+            List<FileInfo> waiting = new DirectoryInfo(OutboxPath).GetFiles("*.json").OrderBy(file => file.LastWriteTimeUtc).ToList();
+            foreach (FileInfo old in waiting.Where(file => DateTime.UtcNow - file.LastWriteTimeUtc > MaxReportAge).Concat(waiting.SkipLast(MaxWaitingReports)).Distinct().ToList())
+            {
+                old.Delete();
+                waiting.Remove(old);
+            }
+
+            foreach (FileInfo file in waiting)
+            {
+                string json = await File.ReadAllTextAsync(file.FullName).ConfigureAwait(false);
+                SendResult result = await CrashdeskClient.SendCrashAsync(server, json, CancellationToken.None).ConfigureAwait(false);
+                if (result == SendResult.Later)
+                {
+                    _ = Logger.LogI("Crash report not sent yet; it is sent later");
+                    return;
+                }
+                if (result == SendResult.Refused) _ = Logger.LogW("Crashdesk refused a crash report");
+                else _ = Logger.LogI("Crash report sent");
+                file.Delete();
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _ = Logger.LogW($"Crash reports could not be sent ({exception.GetType().Name})");
+        }
+        finally
+        {
+            OutboxLock.Release();
+        }
+    }
+
+    private static void Apply()
+    {
+        DiagnosticsSettings settings = Settings;
+        bool crashes = settings.Level is DiagnosticsLevel.Crashes or DiagnosticsLevel.CrashesAndLogs && settings.Server is not null;
+        bool logs = settings.Level == DiagnosticsLevel.CrashesAndLogs && settings.Server is not null;
+
+        if (crashes) _ = Task.Run(() => SendOutboxAsync(settings.Server!));
+
+        lock (Gate)
+        {
+            if (logs && (_logShipper is null || _logShipper.Server != settings.Server))
+            {
+                _logShipper?.Dispose();
+                _logShipper = LogShipper.TryStart(settings.Server!, settings.InstallId, SystemDescription(_startMode));
+            }
+            else if (!logs && _logShipper is not null)
+            {
+                _logShipper.Dispose();
+                _logShipper = null;
+            }
+            if (!logs) LogShipper.ForgetPendingFiles();
+        }
+    }
+
+    private static void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        if (e.ExceptionObject is not Exception exception) return;
+        // The process ends right after this: send now, or at least keep the report for the next start.
+        Capture(exception, waitForSending: e.IsTerminating);
+        if (e.IsTerminating) FlushLogs();
+    }
+
+    private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e) => Capture(e.Exception);
+
+    private static void OnProcessExit(object? sender, EventArgs e) => FlushLogs();
+
+    private static void FlushLogs()
+    {
+        LogShipper? shipper;
+        lock (Gate) shipper = _logShipper;
+        shipper?.Flush(TimeSpan.FromSeconds(3));
+    }
+
+    /// <summary>Removes reports the GlitchTip (Sentry) SDK of earlier versions kept; they cannot be sent to Crashdesk.</summary>
+    private static void RemoveGlitchTipCache()
     {
         try
         {
-            if (!File.Exists(ConsentFilePath)) return null;
-            ConsentFile? file = JsonSerializer.Deserialize<ConsentFile>(File.ReadAllText(ConsentFilePath));
-            return file?.Enabled;
+            string old = Path.Join(FileManager.AppdataPath, "crash-reports");
+            if (Directory.Exists(old)) Directory.Delete(old, recursive: true);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+    }
+
+    internal static CrashReport CreateReport(Exception exception, string startMode)
+    {
+        // The root cause first: Crashdesk groups reports by their top frames.
+        List<Exception> chain = [];
+        for (Exception? current = exception; current is not null && chain.Count < 8; current = current.InnerException)
+            chain.Add(current is AggregateException { InnerExceptions.Count: 1 } aggregate ? aggregate.InnerExceptions[0] : current);
+        chain.Reverse();
+        Exception root = chain[0];
+
+        List<string> stack = [];
+        for (int index = 0; index < chain.Count; index++)
         {
-            _ = Logger.LogW($"Crash reporting consent could not be read ({exception.GetType().Name})");
-            return null;
+            if (index > 0) stack.Add(Frame($"--- wrapped in {chain[index].GetType().FullName}"));
+            stack.AddRange(Frames(chain[index]));
         }
-    }
-
-    /// <summary>Starts sending reports if the user agreed earlier. Call once at startup, after the logger is set up.</summary>
-    public static void Initialize(string startMode)
-    {
-        _startMode = startMode;
-        if (LoadConsent() == true) Start();
-    }
-
-    /// <summary>Saves the user's choice and starts or stops sending reports right away.</summary>
-    public static void SetConsent(bool enabled)
-    {
-        ConsentFile file = new() { Enabled = enabled };
-        Directory.CreateDirectory(FileManager.AppdataPath);
-        AtomicFile.WriteAllText(ConsentFilePath, JsonSerializer.Serialize(file, new JsonSerializerOptions { WriteIndented = true }));
-        _ = Logger.LogI($"Crash reporting {(enabled ? "enabled" : "disabled")}");
-        if (enabled) Start();
-        else Stop();
-    }
-
-    /// <summary>Reports an exception that the app handled but that still points to a bug.</summary>
-    public static void Capture(Exception exception)
-    {
-        if (IsEnabled) SentrySdk.CaptureException(exception);
-    }
-
-    private static void Start()
-    {
-        lock (Gate)
+        stack = stack.Where(frame => frame.Length > 0).Take(MaxFrames).ToList();
+        if (!stack.Any(frame => frame.Contains(FrameMarker, StringComparison.OrdinalIgnoreCase)))
         {
-            if (_sdk is not null) return;
-            try
-            {
-                _sdk = SentrySdk.Init(options =>
-                {
-                    options.Dsn = Dsn;
-                    options.Release = $"github-downloader@{AppInfo.Version}";
-                    options.DefaultTags["start_mode"] = _startMode;
-                    options.SendDefaultPii = false;
-                    options.AutoSessionTracking = false;
-                    options.IsGlobalModeEnabled = true;
-                    options.MaxBreadcrumbs = 0;
-                    options.AttachStacktrace = false;
-                    options.SendClientReports = false;
-                    options.DisableDiagnosticSourceIntegration();
-                    // Keeps reports that could not be sent (e.g. offline, or the process exiting) for the next start.
-                    options.CacheDirectoryPath = Path.Join(FileManager.AppdataPath, "crash-reports");
-                    options.SetBeforeSend((SentryEvent sentryEvent, SentryHint _) => Anonymize(sentryEvent));
-                });
-            }
-            catch (Exception exception)
-            {
-                _sdk = null;
-                _ = Logger.LogE($"Crash reporting could not be started ({exception.GetType().Name})");
-            }
+            // Crashdesk only accepts reports with a frame of the app; this one says where it was caught.
+            string caughtIn = Frame($"{FrameMarker}.Diagnostics.CrashReporting (caught in the {startMode} app)");
+            if (stack.Count >= MaxFrames) stack[^1] = caughtIn;
+            else stack.Add(caughtIn);
         }
+
+        string message = $"{root.GetType().FullName}: {Scrub(root.Message)}";
+        if (!ReferenceEquals(root, exception)) message += $" (in {exception.GetType().FullName})";
+        Match version = Version.Match(AppInfo.Version);
+
+        return new CrashReport(
+            Format: 1,
+            Id: Guid.NewGuid().ToString(),
+            Version: version.Success ? version.Value : "0.0.0",
+            System: Cut(SystemDescription(startMode), 300),
+            Seconds: (int)Math.Clamp((DateTime.UtcNow - ProcessStart).TotalSeconds, 0, 366 * 86400),
+            Reason: "exception",
+            Message: Cut(Printable(message), 300),
+            Stack: stack);
     }
 
-    private static void Stop()
+    private static IEnumerable<string> Frames(Exception exception)
     {
-        lock (Gate)
-        {
-            _sdk?.Dispose();
-            _sdk = null;
-        }
+        string? trace = exception.StackTrace;
+        if (string.IsNullOrEmpty(trace)) return [];
+        // "   at Namespace.Type.Method(String path) in /home/me/src/File.cs:line 12"
+        return trace.Split('\n')
+            .Select(line => line.Trim())
+            // Async code adds "--- End of stack trace from previous location ---" between parts: no frame.
+            .Where(line => line.Length > 0 && !line.StartsWith("---", StringComparison.Ordinal))
+            .Select(line => line.StartsWith("at ", StringComparison.Ordinal) ? line[3..] : line)
+            .Select(line => Frame(Scrub(line) ?? ""));
     }
 
-    internal static SentryEvent Anonymize(SentryEvent sentryEvent)
+    private static string Frame(string text) => Cut(FrameCharacters.Replace(text.Replace('\\', '/'), "_"), 300);
+
+    private static string Cut(string text, int limit) => text.Length <= limit ? text : text[..(limit - 1)] + "…";
+
+    private static string Printable(string text) => new(text.Select(character => char.IsControl(character) ? ' ' : character).ToArray());
+
+    /// <summary>For example "Arch Linux (X64), desktop".</summary>
+    internal static string SystemDescription(string startMode)
     {
-        sentryEvent.ServerName = null;
-        sentryEvent.User = new SentryUser();
-        sentryEvent.Contexts.Device.Name = null;
-        DescribeSystem(sentryEvent.Contexts);
-        if (sentryEvent.Message is not null)
-        {
-            sentryEvent.Message.Message = Scrub(sentryEvent.Message.Message);
-            sentryEvent.Message.Formatted = Scrub(sentryEvent.Message.Formatted);
-        }
-
-        foreach (SentryException exception in sentryEvent.SentryExceptions ?? [])
-        {
-            exception.Value = Scrub(exception.Value);
-            ScrubStackTrace(exception.Stacktrace);
-        }
-
-        foreach (SentryThread thread in sentryEvent.SentryThreads ?? [])
-        {
-            ScrubStackTrace(thread.Stacktrace);
-        }
-
-        return sentryEvent;
-    }
-
-    /// <summary>
-    /// The SDK only sends the raw OS description and the (removed) machine name, which GlitchTip shows as
-    /// "Unknown Operating System" and "Unknown Device". Adds the OS name, version and hardware facts instead.
-    /// </summary>
-    private static void DescribeSystem(SentryContexts contexts)
-    {
-        Sentry.Protocol.OperatingSystem os = contexts.OperatingSystem;
         (string name, string? version) = OperatingSystemInfo.Value;
-        os.Name ??= name;
-        os.Version ??= version;
-        if (System.OperatingSystem.IsLinux()) os.KernelVersion ??= Environment.OSVersion.Version.ToString();
-
-        Device device = contexts.Device;
-        device.Family ??= _startMode == "web" ? "Server" : "Desktop";
-        device.Model ??= $"{RuntimeInformation.OSArchitecture} computer";
-        device.Architecture ??= RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant();
-        device.ProcessorCount ??= Environment.ProcessorCount;
+        string system = version is null ? name : $"{name} {version}";
+        return $"{system} ({RuntimeInformation.OSArchitecture}), {startMode}";
     }
 
     private static readonly Lazy<(string Name, string? Version)> OperatingSystemInfo = new(ReadOperatingSystemInfo);
@@ -179,21 +330,11 @@ public static class CrashReporting
                 .Where(parts => parts.Length == 2)
                 .ToDictionary(parts => parts[0], parts => parts[1].Trim('"'));
             string name = values.TryGetValue("NAME", out string? distribution) ? distribution : "Linux";
-            return (name, values.TryGetValue("VERSION_ID", out string? versionId) ? versionId : version);
+            return (name, values.TryGetValue("VERSION_ID", out string? versionId) ? versionId : null);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return ("Linux", version);
-        }
-    }
-
-    private static void ScrubStackTrace(SentryStackTrace? stackTrace)
-    {
-        if (stackTrace is null) return;
-        foreach (SentryStackFrame frame in stackTrace.Frames)
-        {
-            frame.FileName = Scrub(frame.FileName);
-            frame.AbsolutePath = Scrub(frame.AbsolutePath);
         }
     }
 
@@ -205,9 +346,10 @@ public static class CrashReporting
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal);
     }
+}
 
-    private sealed class ConsentFile
-    {
-        public bool? Enabled { get; set; }
-    }
+/// <summary>A crash report in Crashdesk's format: exactly these fields.</summary>
+internal sealed record CrashReport(int Format, string Id, string Version, string System, int Seconds, string Reason, string Message, List<string> Stack)
+{
+    internal static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 }

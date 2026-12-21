@@ -10,7 +10,6 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using GithubDownloader.Core.Models;
 using GithubDownloader.Core.Enums;
-using SecretsLib;
 
 namespace GithubDownloader.Core;
 
@@ -28,7 +27,7 @@ public static class UpdateManager
     public static WindowsSelfUpdate SelfUpdate { get; } = new();
     public static void WatchRepos() => Catalog.Watch();
 
-    private static ReleaseService Releases => new(url => Api.GetRequest(url, SecretsManager.LookupSecret("pat") ?? ""));
+    private static ReleaseService Releases => new(url => Api.GetRequest(url, AccessToken.Lookup() ?? ""));
     public static Task<Repo?> AddRepo(string repoUrl) => Releases.AddRepo(repoUrl);
     public static Task<Repo?> AddRepo(string publisherName, string repoName) => Releases.AddRepo(publisherName, repoName);
     public static Task UpdateRepoDetails(IEnumerable<Repo> repos) => Releases.UpdateRepoDetails(repos);
@@ -64,7 +63,7 @@ public static class UpdateManager
     private static RepositoryOperations Operations => CreateOperations();
     private static RepositoryOperations CreateOperations(InstallationContext? installation = null) => new(OperationHistory.Store, SelfUpdate,
         installation is null ? Packages : new PackageInstaller(installation.Platform, installation.RootPassword),
-        new RepositoryDownloads(OperationHistory.Store, () => SecretsManager.LookupSecret("pat") ?? ""));
+        new RepositoryDownloads(OperationHistory.Store, () => AccessToken.Lookup() ?? ""));
     internal static Task<bool> RunBatchAsync(IEnumerable<Repo> repos, Action<string> statusText,
         Action<string> progressText, bool force, bool downloadOnly,
         Func<string, string, IProgress<double>, Task>? downloadFile = null,

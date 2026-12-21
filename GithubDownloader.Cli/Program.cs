@@ -305,8 +305,9 @@ public static class Program
                             pat set - Set a personal access token to access private repositories and increase rate-limit;
                                       prompts without echo, or reads it from stdin (e.g. pass show github | {{AppInfo.CliName}} pat set)
                             pat remove - Remove personal access token
-                            crash-reports on|off - Send or stop sending anonymous crash reports
-                            crash-reports - Show whether anonymous crash reports are sent
+                            crash-reports off|crashes|logs - Send nothing, only crash reports, or crash reports and logs
+                            crash-reports server (address)|default - Send to your own Crashdesk server (its crash report address), or the built-in one
+                            crash-reports - Show what is sent and where
 
                            """);
     }

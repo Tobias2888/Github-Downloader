@@ -62,29 +62,58 @@ public class SettingsController : ControllerBase
         return NoContent();
     }
 
-    /// <summary>Whether anonymous crash reports are sent; null if the user has not chosen yet.</summary>
+    /// <summary>What is sent to Crashdesk (off, crashes or crashesAndLogs; null if not chosen yet) and where.</summary>
     [HttpGet("crash-reports")]
     [ProducesResponseType(typeof(CrashReportsResponse), StatusCodes.Status200OK)]
-    public ActionResult<CrashReportsResponse> GetCrashReports() =>
-        Ok(new CrashReportsResponse(CrashReporting.LoadConsent(), CrashReporting.ConsentQuestion, CrashReporting.ConsentDetails));
+    public ActionResult<CrashReportsResponse> GetCrashReports()
+    {
+        DiagnosticsSettings settings = DiagnosticsSettings.Load();
+        return Ok(new CrashReportsResponse(LevelName(settings.Level), settings.CustomServer, settings.Server,
+            DiagnosticsSettings.DefaultServer, CrashReporting.ConsentQuestion, CrashReporting.ConsentDetails));
+    }
 
     [HttpPut("crash-reports")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
     public IActionResult SetCrashReports([FromBody] SetCrashReportsRequest request)
     {
+        DiagnosticsLevel? level = request.Level switch
+        {
+            "off" => DiagnosticsLevel.Off,
+            "crashes" => DiagnosticsLevel.Crashes,
+            "crashesAndLogs" => DiagnosticsLevel.CrashesAndLogs,
+            _ => null
+        };
+        if (level is null)
+        {
+            return BadRequest(new ErrorResponse("Unknown choice", "Choose off, crashes or crashesAndLogs."));
+        }
+
         try
         {
-            CrashReporting.SetConsent(request.Enabled);
+            CrashReporting.Save(level.Value, request.CustomServer);
             return NoContent();
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new ErrorResponse("Invalid server address", ex.Message));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _ = Logger.LogE($"Failed to save crash reporting consent ({ex.GetType().Name})");
+            _ = Logger.LogE($"Failed to save crash reporting setting ({ex.GetType().Name})");
             return StatusCode(StatusCodes.Status500InternalServerError,
                 new ErrorResponse("Failed to save crash report setting", ex.Message));
         }
     }
+
+    private static string? LevelName(DiagnosticsLevel? level) => level switch
+    {
+        DiagnosticsLevel.Off => "off",
+        DiagnosticsLevel.Crashes => "crashes",
+        DiagnosticsLevel.CrashesAndLogs => "crashesAndLogs",
+        _ => null
+    };
 
     [HttpPost("clear-data")]
     [ProducesResponseType(typeof(ClearDataResponse), StatusCodes.Status200OK)]

@@ -1,0 +1,4 @@
+#%PAM-1.0
+# Login to the GitHub Downloader web UI with a Linux account.
+@include common-auth
+@include common-account

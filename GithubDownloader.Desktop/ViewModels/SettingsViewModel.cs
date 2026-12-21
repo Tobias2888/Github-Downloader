@@ -177,23 +177,52 @@ public class SettingsViewModel : ViewModelBase
         }
     }
 
-    public bool CrashReportsEnabled
+    /// <summary>0: send nothing, 1: crash reports only, 2: crash reports and logs. Applies right away.</summary>
+    public int CrashReportsLevel
     {
-        get => CrashReporting.LoadConsent() == true;
+        get => (int)(CrashReporting.LoadLevel() ?? DiagnosticsLevel.Off);
         set
         {
-            if (CrashReportsEnabled == value) return;
+            if (value is < 0 or > 2 || CrashReportsLevel == value && CrashReporting.LoadLevel() is not null) return;
             try
             {
-                CrashReporting.SetConsent(value);
-                CrashReportsStatus = "";
+                CrashReporting.SetLevel((DiagnosticsLevel)value);
+                CrashReportsStatus = CrashReporting.Describe(DiagnosticsSettings.Load());
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 CrashReportsStatus = "Could not save this setting. Check access to the app data folder.";
-                _ = Logger.LogE($"Saving crash reporting consent failed ({exception.GetType().Name})");
+                _ = Logger.LogE($"Saving crash reporting choice failed ({exception.GetType().Name})");
             }
             OnPropertyChanged();
+        }
+    }
+
+    /// <summary>The address of the user's own Crashdesk server as typed; saved with <see cref="SaveCrashReportsServer"/>.</summary>
+    public string CrashReportsServer
+    {
+        get => _crashReportsServer ??= DiagnosticsSettings.Load().CustomServer ?? "";
+        set { _crashReportsServer = value; OnPropertyChanged(); }
+    }
+    private string? _crashReportsServer;
+
+    public void SaveCrashReportsServer()
+    {
+        try
+        {
+            CrashReporting.Save(CrashReporting.LoadLevel() ?? DiagnosticsLevel.Off, CrashReportsServer);
+            _crashReportsServer = null;
+            OnPropertyChanged(nameof(CrashReportsServer));
+            CrashReportsStatus = CrashReporting.Describe(DiagnosticsSettings.Load());
+        }
+        catch (ArgumentException exception)
+        {
+            CrashReportsStatus = exception.Message;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            CrashReportsStatus = "Could not save this setting. Check access to the app data folder.";
+            _ = Logger.LogE($"Saving crash reporting server failed ({exception.GetType().Name})");
         }
     }
 
@@ -201,10 +230,10 @@ public class SettingsViewModel : ViewModelBase
 
     public string CrashReportsStatus
     {
-        get => _crashReportsStatus;
+        get => _crashReportsStatus ??= CrashReporting.Describe(DiagnosticsSettings.Load());
         private set { _crashReportsStatus = value; OnPropertyChanged(); }
     }
-    private string _crashReportsStatus = "";
+    private string? _crashReportsStatus;
 
     public WindowState WindowState
     {

@@ -78,17 +78,17 @@ public partial class App : Application
 
     private bool _askingCrashReportingConsent;
 
-    /// <summary>Asks once, the first time the window is shown, whether anonymous crash reports may be sent.</summary>
+    /// <summary>Asks once, the first time the window is shown, what may be sent to Crashdesk.</summary>
     private async Task AskForCrashReportingConsentAsync(Window owner)
     {
-        if (_askingCrashReportingConsent || CrashReporting.LoadConsent() is not null) return;
+        if (_askingCrashReportingConsent || CrashReporting.LoadLevel() is not null) return;
         _askingCrashReportingConsent = true;
         try
         {
-            bool? consent = await new Views.CrashReportingConsentDialog().ShowDialog<bool?>(owner);
+            DiagnosticsLevel? level = await new Views.CrashReportingConsentDialog().ShowDialog<DiagnosticsLevel?>(owner);
             // Closing the dialog without choosing asks again at the next start.
-            if (consent is null) return;
-            CrashReporting.SetConsent(consent.Value);
+            if (level is null) return;
+            CrashReporting.SetLevel(level.Value);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

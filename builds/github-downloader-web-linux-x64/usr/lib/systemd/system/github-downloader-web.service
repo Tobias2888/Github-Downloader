@@ -1,9 +1,13 @@
 [Unit]
 Description=GitHub Downloader Web
-After=network.target
+Wants=network-online.target
+After=network-online.target
 
 [Service]
 Type=simple
+# Runs as a system service so it starts at boot without anyone logging in.
+# User= also sets HOME, where the app keeps its settings and data.
+User=root
 WorkingDirectory=/opt/Github-Downloader-Web
 Environment=ASPNETCORE_URLS=http://0.0.0.0:2008
 Environment="DISPLAY=:0"
@@ -12,4 +16,4 @@ Restart=on-failure
 RestartSec=5
 
 [Install]
-WantedBy=default.target
+WantedBy=multi-user.target

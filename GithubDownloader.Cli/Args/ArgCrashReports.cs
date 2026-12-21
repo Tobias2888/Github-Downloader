@@ -6,54 +6,95 @@ namespace GithubDownloader.Cli.Args;
 
 internal static class ArgCrashReports
 {
+    internal const string Usage = "crash-reports off|crashes|logs, or crash-reports server <address>|default";
+
     internal static int Execute(string[] args, TextWriter output, TextWriter error)
     {
         if (args.Length == 1)
         {
-            bool? consent = CrashReporting.LoadConsent();
-            output.WriteLine(consent switch
-            {
-                true => "Anonymous crash reports are sent.",
-                false => "Anonymous crash reports are not sent.",
-                null => "Anonymous crash reports are not sent (not chosen yet)."
-            });
+            output.WriteLine(Describe(DiagnosticsSettings.Load()));
             return CliArgs.Success;
         }
 
-        if (args.Length != 2 || args[1] is not ("on" or "off"))
+        try
         {
-            return CliArgs.MissingArgument("crash-reports on|off", error);
-        }
+            if (args.Length == 3 && args[1] == "server")
+            {
+                _ = Logger.LogI("CLI action: crash-reports server");
+                DiagnosticsSettings current = DiagnosticsSettings.Load();
+                CrashReporting.Save(current.Level ?? DiagnosticsLevel.Off, args[2] == "default" ? null : args[2]);
+                output.WriteLine(Describe(DiagnosticsSettings.Load()));
+                return CliArgs.Success;
+            }
 
-        bool enabled = args[1] == "on";
-        _ = Logger.LogI("CLI action: crash-reports");
-        CrashReporting.SetConsent(enabled);
-        output.WriteLine(enabled ? "Anonymous crash reports will be sent." : "Anonymous crash reports will not be sent.");
-        return CliArgs.Success;
+            DiagnosticsLevel? level = args.Length == 2 ? ParseLevel(args[1]) : null;
+            if (level is null)
+            {
+                return CliArgs.MissingArgument(Usage, error);
+            }
+
+            _ = Logger.LogI("CLI action: crash-reports");
+            CrashReporting.SetLevel(level.Value);
+            output.WriteLine(Describe(DiagnosticsSettings.Load()));
+            return CliArgs.Success;
+        }
+        catch (ArgumentException exception)
+        {
+            error.WriteLine(exception.Message);
+            return CliArgs.Usage;
+        }
+    }
+
+    /// <summary>"on" is the choice of versions before Crashdesk, kept so scripts keep working.</summary>
+    private static DiagnosticsLevel? ParseLevel(string value) => value switch
+    {
+        "off" => DiagnosticsLevel.Off,
+        "crashes" or "on" => DiagnosticsLevel.Crashes,
+        "logs" => DiagnosticsLevel.CrashesAndLogs,
+        _ => null
+    };
+
+    internal static string Describe(DiagnosticsSettings settings)
+    {
+        string where = settings.CustomServer is null ? "the built-in Crashdesk server" : $"your Crashdesk server ({settings.CustomServer})";
+        if (settings.Level is DiagnosticsLevel.Crashes or DiagnosticsLevel.CrashesAndLogs && settings.Server is null)
+            return "Nothing is sent: set a server with crash-reports server <address>.";
+        return settings.Level switch
+        {
+            DiagnosticsLevel.Crashes => $"Crash reports are sent to {where}.",
+            DiagnosticsLevel.CrashesAndLogs => $"Crash reports and logs are sent to {where}.",
+            DiagnosticsLevel.Off => "Nothing is sent.",
+            _ => "Nothing is sent (not chosen yet)."
+        };
     }
 
     /// <summary>
-    /// Asks once whether anonymous crash reports may be sent. Never asks when input or output is redirected,
-    /// so scripts are not blocked; the question then stays open for the next interactive run.
+    /// Asks once what may be sent. Never asks when input or output is redirected, so scripts are not blocked;
+    /// the question then stays open for the next interactive run.
     /// </summary>
     internal static void AskForConsentIfNeeded(bool redirected, TextReader input, TextWriter output)
     {
-        if (redirected || CrashReporting.LoadConsent() is not null) return;
+        if (redirected || CrashReporting.LoadLevel() is not null) return;
 
-        output.WriteLine(CrashReporting.ConsentDetails.Replace("in the settings", $"with {AppInfo.CliName} crash-reports on|off"));
-        output.Write($"{CrashReporting.ConsentQuestion} [y/N] ");
+        output.WriteLine(CrashReporting.ConsentDetails.Replace("in the settings", $"with {AppInfo.CliName} crash-reports"));
+        output.Write($"{CrashReporting.ConsentQuestion} [n]othing, [c]rash reports, crash reports and [l]ogs [N/c/l] ");
         string? answer = input.ReadLine();
         if (answer is null) return;
 
-        bool enabled = answer.Trim().ToLowerInvariant() is "y" or "yes";
+        DiagnosticsLevel level = answer.Trim().ToLowerInvariant() switch
+        {
+            "c" or "crash" or "crashes" or "y" or "yes" => DiagnosticsLevel.Crashes,
+            "l" or "logs" => DiagnosticsLevel.CrashesAndLogs,
+            _ => DiagnosticsLevel.Off
+        };
         try
         {
-            CrashReporting.SetConsent(enabled);
-            output.WriteLine(enabled ? "Thank you. Crash reports will be sent." : "Crash reports will not be sent.");
+            CrashReporting.SetLevel(level);
+            output.WriteLine(level == DiagnosticsLevel.Off ? "Nothing will be sent." : $"Thank you. {Describe(DiagnosticsSettings.Load())}");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            _ = Logger.LogE($"Saving crash reporting consent failed ({exception.GetType().Name})");
+            _ = Logger.LogE($"Saving crash reporting choice failed ({exception.GetType().Name})");
         }
         output.WriteLine();
     }

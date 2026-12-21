@@ -452,13 +452,25 @@
 
                 <Border CornerRadius="12" Padding="16" Background="#2B2B35">
                     <StackPanel Spacing="15">
-                        <TextBlock Text="Crash reports" Classes="SubTitle"/>
-                        <Grid ColumnDefinitions="*,Auto">
-                            <TextBlock Text="Send anonymous crash reports" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                            <ToggleSwitch Name="TglCrashReports" Grid.Column="1"
-                                          IsChecked="{Binding CrashReportsEnabled, Mode=TwoWay}" OnContent="" OffContent=""/>
+                        <TextBlock Text="Crash reports and logs" Classes="SubTitle"/>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <TextBlock Text="Send" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            <ComboBox Name="CrashReportsLevelSelector" Grid.Column="1" MinWidth="240"
+                                      SelectedIndex="{Binding CrashReportsLevel, Mode=TwoWay}">
+                                <ComboBoxItem Content="Nothing"/>
+                                <ComboBoxItem Content="Crash reports only"/>
+                                <ComboBoxItem Content="Crash reports and logs"/>
+                            </ComboBox>
                         </Grid>
                         <TextBlock Text="{Binding CrashReportsDetails}" TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
+                        <TextBlock Text="Own Crashdesk server (optional)" FontWeight="SemiBold"/>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBox Name="TbxCrashReportsServer" Text="{Binding CrashReportsServer, Mode=TwoWay}"
+                                     PlaceholderText="https://crashes.example.org/v1/apps/&lt;key&gt;/crash"/>
+                            <Button Grid.Column="1" Name="SaveCrashReportsServer" Content="Save server" Click="SaveCrashReportsServer_OnClick"/>
+                        </Grid>
+                        <TextBlock Text="Paste the crash report address from the app's settings page in your Crashdesk. Leave empty and save for the built-in server."
+                                   TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
                         <TextBlock Text="{Binding CrashReportsStatus}" TextWrapping="Wrap"/>
                     </StackPanel>
                 </Border>

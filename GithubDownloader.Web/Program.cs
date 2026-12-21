@@ -1,17 +1,18 @@
 using GithubDownloader.Web.Services;
 using GithubDownloader.Core;
 using GithubDownloader.Core.Diagnostics;
+using GithubDownloader.Core.Configuration;
 using GithubDownloader.Core.Enums;
 using LoggerLib;
-using SecretsLib;
 using FileLib;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
-if (!SecretsManager.Initialized)
-{
-    SecretsManager.Initialize("hofinga.gh-downloader.secret");
-}
+// The service runs without a desktop session, so no keyring is unlocked (or even installed): keep the
+// GitHub token in a file only the service's account can read.
+AccessToken.Store = new FileAccessTokenStore(Path.Join(FileManager.AppdataPath, "github-token"));
 
 UpdateManager.CurPlatform = Platform.Terminal;
 Logger.LogDir = Path.Join(DirectoryHelper.GetAppDataDirPath(), "github-downloader", "logs");
@@ -49,6 +50,39 @@ builder.Services.AddSwaggerGen(c =>
 builder.Services.AddSingleton<IGithubDownloaderService, GithubDownloaderService>();
 builder.Services.AddSingleton<OperationTracker>();
 
+// The web UI runs as root on a server, so every page and API call needs a login with a Linux account.
+string pamService = builder.Configuration["Authentication:PamService"] ?? "github-downloader-web";
+// Comma-separated, so one setting (such as Authentication__AllowedGroups in the service) replaces the whole list.
+string[] allowedGroups = (builder.Configuration["Authentication:AllowedGroups"] ?? "sudo,wheel,admin")
+    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+builder.Services.AddSingleton<IPasswordAuthenticator>(new PamAuthenticator(pamService));
+builder.Services.AddSingleton<LoginService>(services => new LoginService(services.GetRequiredService<IPasswordAuthenticator>(), allowedGroups));
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(options =>
+    {
+        options.Cookie.Name = "ghd-web-auth";
+        options.Cookie.HttpOnly = true;
+        // Strict keeps other sites from sending requests with the login cookie.
+        options.Cookie.SameSite = SameSiteMode.Strict;
+        options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+        options.ExpireTimeSpan = TimeSpan.FromHours(12);
+        options.SlidingExpiration = true;
+        options.Events.OnRedirectToLogin = context =>
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return Task.CompletedTask;
+        };
+        options.Events.OnRedirectToAccessDenied = context =>
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return Task.CompletedTask;
+        };
+    });
+builder.Services.AddAuthorization(options =>
+{
+    options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+});
+
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
     {
@@ -70,13 +104,6 @@ builder.Services.AddHealthChecks();
 
 WebApplication app = builder.Build();
 
-app.UseSwagger();
-app.UseSwaggerUI(c =>
-{
-    c.SwaggerEndpoint("/swagger/v1/swagger.json", "GitHub Downloader API v1");
-    c.RoutePrefix = "swagger";
-});
-
 // Request failures are caught by ASP.NET Core and never reach the unhandled exception handler; report them here.
 app.Use(async (context, next) =>
 {
@@ -93,7 +120,16 @@ app.Use(async (context, next) =>
 
 app.UseHttpsRedirection();
 app.UseCors();
-app.UseAuthorization();
+app.UseAuthentication();
+// Static files and Swagger are not endpoints, so the authorization fallback policy does not cover them; the gate does.
+app.Use(LoginGate.InvokeAsync);
+app.UseSwagger();
+app.UseSwaggerUI(c =>
+{
+    c.SwaggerEndpoint("/swagger/v1/swagger.json", "GitHub Downloader API v1");
+    c.RoutePrefix = "swagger";
+});
+
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions
 {
@@ -104,19 +140,11 @@ app.UseStaticFiles(new StaticFileOptions
         ctx.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
         ctx.Context.Response.Headers.Pragma = "no-cache";
         ctx.Context.Response.Headers.Expires = "0";
-        // Report (without blocking) content security policy violations of the web UI, only with crash reporting consent.
-        if (CrashReporting.IsEnabled && ctx.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
-        {
-            ctx.Context.Response.Headers["Content-Security-Policy-Report-Only"] =
-                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-                "font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; " +
-                "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; " +
-                $"report-uri {CrashReporting.SecurityReportUri}";
-        }
     }
 });
+app.UseAuthorization();
 app.MapControllers();
-app.MapHealthChecks("/health");
+app.MapHealthChecks("/health").AllowAnonymous();
 
 using (IServiceScope scope = app.Services.CreateScope())
 {

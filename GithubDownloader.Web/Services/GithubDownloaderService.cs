@@ -8,7 +8,6 @@ using System.Runtime.InteropServices;
 using GithubDownloader.Core;
 using GithubDownloader.Core.Models;
 using GithubDownloader.Core.Enums;
-using SecretsLib;
 using LoggerLib;
 using DTOs = GithubDownloader.Web.DTOs;
 
@@ -409,7 +408,7 @@ public class GithubDownloaderService : IGithubDownloaderService
         bool hasPat = false;
         try
         {
-            string? pat = SecretsManager.LookupSecret("pat");
+            string? pat = AccessToken.Lookup();
             hasPat = !string.IsNullOrEmpty(pat);
         }
         catch
@@ -422,7 +421,7 @@ public class GithubDownloaderService : IGithubDownloaderService
     public Task StorePatAsync(string pat)
     {
         _ = Logger.LogI("Saving personal access token");
-        SecretsManager.StoreSecret("pat", pat);
+        AccessToken.Store.Store(pat);
         _ = Logger.LogI("Personal access token saved");
         return Task.CompletedTask;
     }
@@ -430,7 +429,7 @@ public class GithubDownloaderService : IGithubDownloaderService
     public Task ClearPatAsync()
     {
         _ = Logger.LogI("Removing personal access token");
-        SecretsManager.ClearSecret("pat");
+        AccessToken.Store.Clear();
         _ = Logger.LogI("Personal access token removed");
         return Task.CompletedTask;
     }

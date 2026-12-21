@@ -22,6 +22,7 @@ document.addEventListener('DOMContentLoaded', () => {
         $('historyStatus').textContent = 'Loading history…';
         try {
             const response = await fetch(`/api/history?${parameters}`);
+            if (response.status === 401) { window.location.replace('/login.html'); return; }
             const page = await response.json();
             if (!response.ok) throw new Error(page.error || 'History could not be loaded.');
             if (current !== requestId) return;
@@ -29,15 +30,29 @@ document.addEventListener('DOMContentLoaded', () => {
             for (const entry of page.entries) {
                 const row = document.createElement('tr');
                 row.title = entry.batchId ? `Batch: ${entry.batchId}` : `Operation: ${entry.id}`;
-                const cells = [new Date(entry.startedAt).toLocaleString(), entry.displayName,
-                    `${entry.isBatch ? 'Batch ' : ''}${entry.action}`, `${entry.fromVersion || '—'} → ${entry.toVersion || '—'}`,
-                    entry.status === 'PartialFailure' ? 'Partial failure' : entry.status, entry.summary];
-                cells.forEach((text, index) => {
+                const status = entry.status === 'PartialFailure' ? 'Partial failure' : entry.status;
+                const cells = [
+                    ['cell-time', 'Time', new Date(entry.startedAt).toLocaleString()],
+                    ['cell-name', 'Repository / file', entry.displayName],
+                    ['cell-action', 'Action', `${entry.isBatch ? 'Batch ' : ''}${entry.action}`],
+                    ['cell-versions', 'Versions', `${entry.fromVersion || '—'} → ${entry.toVersion || '—'}`],
+                    ['cell-result', 'Result', status],
+                    ['cell-summary', 'Summary', entry.summary],
+                ];
+                for (const [className, label, text] of cells) {
                     const cell = document.createElement('td');
-                    cell.textContent = text;
-                    if (index === 4) cell.className = `history-result ${entry.status.toLowerCase()}`;
+                    cell.className = className;
+                    cell.dataset.label = label;
+                    if (className === 'cell-result') {
+                        const badge = document.createElement('span');
+                        badge.className = `history-result ${entry.status.toLowerCase()}`;
+                        badge.textContent = text;
+                        cell.appendChild(badge);
+                    } else {
+                        cell.textContent = text;
+                    }
                     row.appendChild(cell);
-                });
+                }
                 rows.appendChild(row);
             }
             $('historyRows').replaceChildren(rows);
@@ -51,7 +66,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    document.querySelector('[data-tab="history"]').addEventListener('click', () => { offset = 0; load(); });
+    document.addEventListener('tabchange', (event) => { if (event.detail === 'history') { offset = 0; load(); } });
+    if (document.getElementById('history-panel').classList.contains('active')) load();
     $('refreshHistory').addEventListener('click', () => { offset = 0; load(); });
     $('historyRepository').addEventListener('input', () => { offset = 0; load(); });
     for (const id of ['historyFrom', 'historyTo', 'historyResult', 'historySteps', 'historySkipped'])
@@ -62,6 +78,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!window.confirm('Clear completed history? Running operations are kept.')) return;
         try {
             const response = await fetch('/api/history?confirm=true', { method: 'DELETE' });
+            if (response.status === 401) { window.location.replace('/login.html'); return; }
             if (!response.ok) throw new Error('History could not be cleared.');
             offset = 0;
             await load();

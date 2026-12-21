@@ -39,6 +39,9 @@ public partial class SettingsView : UserControl
     private void CancelReinstall_OnClick(object? sender, RoutedEventArgs e) =>
         ReinstallConfirmation.IsVisible = false;
 
+    private void SaveCrashReportsServer_OnClick(object? sender, RoutedEventArgs e) =>
+        ((SettingsViewModel)DataContext!).SaveCrashReportsServer();
+
     private void SaveLocalInstallerRetention_OnClick(object? sender, RoutedEventArgs e) =>
         ((SettingsViewModel)DataContext!).SaveLocalInstallerRetention();
 

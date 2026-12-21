@@ -173,13 +173,17 @@ public record SettingsInfoResponse(
 );
 
 public record CrashReportsResponse(
-    bool? Enabled,
+    string? Level,
+    string? CustomServer,
+    string? Server,
+    string DefaultServer,
     string Question,
     string Details
 );
 
 public record SetCrashReportsRequest(
-    bool Enabled
+    string Level,
+    string? CustomServer
 );
 
 public record ClearDataResponse(
@@ -212,4 +216,14 @@ public record OperationProgressResponse(
     string? Error,
     List<OperationLogEntry> Logs,
     GithubDownloader.Core.Downloads.DownloadProgress? Transfer = null
+);
+
+public record LoginRequest(
+    string? UserName,
+    string? Password
+);
+
+public record AuthStatusResponse(
+    bool Authenticated,
+    string? UserName
 );

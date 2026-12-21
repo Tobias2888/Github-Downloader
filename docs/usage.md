@@ -20,10 +20,20 @@ On KDE Plasma, desktop operations (downloads, updates, reinstalls, local install
 
 The CLI also reports updates, reinstalls, and local installs to KDE when a session bus is available. KDE notification support is optional: other desktops, headless sessions, and notification-service failures do not prevent operations from running.
 
-For private repositories or authenticated requests, configure a personal access token in the desktop token manager, web settings, or with `ghd pat set YOUR_TOKEN`. Tokens are stored separately from repository exports. Importing configuration replaces the tracked repositories.
+For private repositories or authenticated requests, configure a personal access token in the desktop token manager, web settings, or with `ghd pat set YOUR_TOKEN`. Tokens are stored separately from repository exports: the desktop app and CLI keep them in the system keyring, and the web service keeps it in `github-token` in its data directory, readable only by root. Importing configuration replaces the tracked repositories.
 
 [Installation](installation.md) · [CLI reference](cli.md) · [Back to README](../README.md)
 
 ## Logs
 
 In **Settings → Logs**, use **Open logs folder** to open the application logs in your file manager. **Limit saved log files** is enabled by default and keeps **30 files**, including the current log. You can choose a different positive file count. Leave the limit off to keep all logs. Changes save automatically; LoggerLib removes older files beyond the limit when the next desktop log is created, usually on the next application start.
+
+## Crash reports and logs
+
+At the first start, the desktop app, CLI and web UI ask what may be sent to [Crashdesk](https://github.com/Tobias2888/crashdesk): **nothing**, **crash reports only**, or **crash reports and logs**. The choice is stored per machine and can be changed in the settings (desktop and web) or with `ghd crash-reports off|crashes|logs`.
+
+- **Crash reports** contain the error, where in the program it happened, the app version and the operating system. Reports that cannot be sent right away are kept and sent at the next start.
+- **Logs** are sent two ways: line by line every 30 seconds (searchable in Crashdesk's **Logs** page), and the whole log file when the app closes (Crashdesk's **Log files** page). A file that could not be uploaded then, because the app was killed, offline or over Crashdesk's limit of 10 files an hour, is uploaded at the next start. Files over 2 MB are cut to their last 2 MB. The computer name in the log file header is never sent.
+- Neither contains your user name, computer name or access token, and your home folder is replaced with `~`.
+
+**Own Crashdesk server:** create an app in your Crashdesk with the marker `GithubDownloader`, then paste the crash report address from its settings page (`https://crashes.example.org/v1/apps/<key>/crash`) into **Crashdesk server** in the settings, or run `ghd crash-reports server <address>`. Leave it empty, or use `ghd crash-reports server default`, for the built-in server. Addresses must use `https://`; `http://` only works for the same computer.

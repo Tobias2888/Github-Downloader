@@ -22,6 +22,10 @@
             options.body = JSON.stringify(body);
         }
         const res = await fetch(`/api/${path}`, options);
+        if (res.status === 401) {
+            window.location.replace('/login.html');
+            throw new Error('Not logged in');
+        }
         if (!res.ok) {
             let detail = `Request failed (${res.status})`;
             try {
@@ -50,6 +54,49 @@
             toast.style.transition = 'opacity 0.3s ease';
             setTimeout(() => toast.remove(), 300);
         }, 3500);
+    }
+
+    const ICONS = {
+        details: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+        changelog: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
+        delete: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+        update: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+        folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+        arrow: '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
+    };
+
+    function icon(name, size = 16) {
+        return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+    }
+
+    function iconButton(action, url, label, extraClass = '') {
+        return `<button class="btn-icon ${extraClass}" type="button" data-action="${action}" data-url="${escapeHtml(url)}" title="${label}" aria-label="${label}">${icon(action)}</button>`;
+    }
+
+    // A stable color per repository owner, for the monogram next to its name.
+    function monogram(name) {
+        const text = String(name || '?');
+        let hash = 0;
+        for (const char of text.split('/')[0]) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+        return `<span class="monogram" style="--hue:${hash % 360}" aria-hidden="true">${escapeHtml(text.replace(/^.*\//, '').charAt(0).toUpperCase() || '?')}</span>`;
+    }
+
+    function repoTitle(name) {
+        const [owner, ...rest] = String(name || '').split('/');
+        if (rest.length === 0) return `<span class="repo-title">${escapeHtml(owner)}</span>`;
+        return `<span class="repo-owner">${escapeHtml(owner)}/</span><span class="repo-title">${escapeHtml(rest.join('/'))}</span>`;
+    }
+
+    function versionCell(current, latest, hasUpdate) {
+        const from = current || '—';
+        if (!hasUpdate || !latest || latest === current) return `<span class="tag tag-current">${escapeHtml(latest || from)}</span>`;
+        return `<span class="version-change"><span class="tag">${escapeHtml(from)}</span>${icon('arrow', 14)}<span class="tag tag-update">${escapeHtml(latest)}</span></span>`;
+    }
+
+    function assetCell(name, fallback) {
+        return name
+            ? `<span class="asset-chip selected" title="${escapeHtml(name)}">${escapeHtml(name)}</span>`
+            : `<span class="muted-text">${escapeHtml(fallback)}</span>`;
     }
 
     function confirmDialog(message) {
@@ -286,11 +333,12 @@
     function setBusy(button, busy, busyText) {
         if (!button) return;
         if (busy) {
-            button.dataset.originalLabel = button.textContent.trim();
-            button.textContent = busyText;
+            if (button.dataset.originalHtml === undefined) button.dataset.originalHtml = button.innerHTML;
+            button.innerHTML = `<span class="spinner"></span><span>${escapeHtml(busyText || '')}</span>`;
             button.disabled = true;
         } else {
-            if (button.dataset.originalLabel) button.textContent = button.dataset.originalLabel;
+            if (button.dataset.originalHtml !== undefined) button.innerHTML = button.dataset.originalHtml;
+            delete button.dataset.originalHtml;
             button.disabled = false;
         }
     }
@@ -305,9 +353,18 @@
 
     /* ---------- Tabs ---------- */
 
-    function switchTab(tabName) {
-        document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === tabName));
+    function switchTab(tabName, { updateUrl = true } = {}) {
+        if (!$(`${tabName}-panel`)) tabName = 'repositories';
+        document.querySelectorAll('.tab').forEach((t) => {
+            const active = t.dataset.tab === tabName;
+            t.classList.toggle('active', active);
+            if (active) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current');
+        });
         document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `${tabName}-panel`));
+        // Keeps the tab on reload and lets the back button (or gesture) on phones return to the previous tab.
+        if (updateUrl && location.hash !== `#${tabName}`) history.pushState(null, '', `#${tabName}`);
+        window.scrollTo({ top: 0 });
+        document.dispatchEvent(new CustomEvent('tabchange', { detail: tabName }));
     }
 
     /* ---------- Status / Health ---------- */
@@ -316,7 +373,7 @@
         const text = $('statusText');
         try {
             const health = await apiRequest('health');
-            text.textContent = `${health.repoCount} repos`;
+            text.textContent = `${health.repoCount} ${health.repoCount === 1 ? 'repository' : 'repositories'}`;
             $('appVersion').textContent = `v${health.version}`;
         } catch {
             text.textContent = 'Offline';
@@ -335,51 +392,48 @@
     function renderReposTable() {
         const tbody = $('repoTableBody');
         const empty = $('emptyRepos');
+        const hasRepos = repos.length > 0;
         tbody.innerHTML = '';
+        empty.style.display = hasRepos ? 'none' : 'flex';
+        $('repoTableContainer').hidden = !hasRepos;
+        $('repoStats').hidden = !hasRepos;
 
-        if (repos.length === 0) {
-            empty.style.display = 'flex';
-            return;
-        }
-        empty.style.display = 'none';
+        const outdated = repos.filter(r => !r.isUpToDate).length;
+        $('statTracked').textContent = String(repos.length);
+        $('statUpdates').textContent = String(outdated);
+        $('statCurrent').textContent = String(repos.length - outdated);
+        if (!hasRepos) return;
 
         for (const repo of repos) {
             const tr = document.createElement('tr');
-
-            const selectedAsset = selectedAssetName(repo);
             const isUpToDate = repo.isUpToDate;
-
+            const assetFallback = repo.assetRule
+                ? ((repo.assetRuleMatches || []).length > 1 ? 'Multiple assets match the rule' : 'No asset matches the rule')
+                : 'No asset selected';
+            tr.className = isUpToDate ? '' : 'has-update';
             tr.innerHTML = `
-                <td>
-                    <div class="repo-name">
-                        <a class="repo-name-link" href="${escapeHtml(repoGithubLink(repo))}" target="_blank" rel="noopener" title="${escapeHtml(repo.url)}">${escapeHtml(repo.name || repo.url)}</a>
+                <td class="cell-repo">
+                    <div class="repo-cell">
+                        ${monogram(repo.name || repo.url)}
+                        <div class="repo-name">
+                            <a class="repo-name-link" href="${escapeHtml(repoGithubLink(repo))}" target="_blank" rel="noopener" title="${escapeHtml(repo.url)}">${repoTitle(repo.name || repo.url)}</a>
+                            <span class="path" title="${escapeHtml(repo.downloadPath)}">${icon('folder', 12)}<span>${escapeHtml(repo.downloadPath || '—')}</span></span>
+                        </div>
                     </div>
                 </td>
-                <td><span class="tag tag-current">${escapeHtml(repo.currentVersion || repo.currentInstallTag || '—')}</span></td>
-                <td>
+                <td class="cell-version" data-label="Version">${versionCell(repo.currentVersion || repo.currentInstallTag, repo.tag, !isUpToDate)}</td>
+                <td class="cell-status" data-label="Status">
                     ${isUpToDate
-                        ? `<span class="tag tag-current">${escapeHtml(repo.tag || '—')}</span>`
-                        : `<span class="tag tag-update">${escapeHtml(repo.tag || '—')}</span>`}
+                        ? '<span class="status status-ok">Up to date</span>'
+                        : '<span class="status status-update">Update available</span>'}
                 </td>
-                <td>
-                    ${isUpToDate
-                        ? '<span class="tag tag-current">Up to date</span>'
-                        : '<span class="tag tag-update">Update available</span>'}
-                </td>
-                <td>
-                    ${selectedAsset
-                        ? `<span class="asset-chip selected" title="${escapeHtml(selectedAsset)}">${escapeHtml(selectedAsset)}</span>`
-                        : `<span class="mono" style="color:var(--text-soft)">${repo.assetRule
-                            ? ((repo.assetRuleMatches || []).length > 1 ? 'Multiple assets match the rule.' : 'No assets match the rule.')
-                            : '—'}</span>`}
-                </td>
-                <td><span class="path" title="${escapeHtml(repo.downloadPath)}">${escapeHtml(repo.downloadPath || '—')}</span></td>
-                <td>
+                <td class="cell-asset" data-label="Asset">${assetCell(selectedAssetName(repo), assetFallback)}</td>
+                <td class="cell-actions">
                     <div class="row-actions">
-                        <button class="btn-link" data-action="details" data-url="${escapeHtml(repo.url)}">Details</button>
-                        <button class="btn-link" data-action="changelog" data-url="${escapeHtml(repo.url)}">Changelog</button>
-                        <button class="btn" data-action="update" data-url="${escapeHtml(repo.url)}">Update</button>
-                        <button class="btn-link danger" data-action="delete" data-url="${escapeHtml(repo.url)}">Delete</button>
+                        <button class="btn ${isUpToDate ? 'btn-secondary' : 'btn-primary'} btn-row" type="button" data-action="update" data-url="${escapeHtml(repo.url)}">${icon('update', 15)}<span>Update</span></button>
+                        ${iconButton('details', repo.url, 'Details and settings')}
+                        ${iconButton('changelog', repo.url, 'Changelog')}
+                        ${iconButton('delete', repo.url, 'Remove', 'btn-icon-danger')}
                     </div>
                 </td>`;
 
@@ -424,35 +478,30 @@
         const empty = $('emptyUpdates');
         const available = updates.filter(u => u.hasUpdate);
         tbody.innerHTML = '';
-
-        if (available.length === 0) {
-            empty.style.display = 'flex';
-            return;
-        }
-        empty.style.display = 'none';
+        empty.style.display = available.length === 0 ? 'flex' : 'none';
+        $('updatesTableContainer').hidden = available.length === 0;
+        if (available.length === 0) return;
 
         for (const update of available) {
             const repo = repos.find(r => r.url === update.repoUrl);
             const selectedAsset = selectedAssetName(repo) || selectedAssetName(update);
             const tr = document.createElement('tr');
+            tr.className = 'has-update';
             tr.innerHTML = `
-                <td>
-                    <div class="repo-name">
-                        <strong>${escapeHtml(update.repoName)}</strong>
-                        <span class="mono" style="color:var(--text-soft)">${escapeHtml(repoBaseUrl(update.repoUrl))}</span>
+                <td class="cell-repo">
+                    <div class="repo-cell">
+                        ${monogram(update.repoName)}
+                        <div class="repo-name">
+                            <a class="repo-name-link" href="${escapeHtml(repoBaseUrl(update.repoUrl))}" target="_blank" rel="noopener">${repoTitle(update.repoName)}</a>
+                        </div>
                     </div>
                 </td>
-                <td><span class="tag tag-current">${escapeHtml(update.currentTag || '—')}</span></td>
-                <td><span class="tag tag-update">${escapeHtml(update.latestTag || '—')}</span></td>
-                <td>
-                    ${selectedAsset
-                        ? `<span class="asset-chip selected" title="${escapeHtml(selectedAsset)}">${escapeHtml(selectedAsset)}</span>`
-                        : '<span class="mono" style="color:var(--text-soft)">—</span>'}
-                </td>
-                <td><button class="btn-link" data-action="changelog" data-url="${escapeHtml(update.repoUrl)}">View</button></td>
-                <td>
+                <td class="cell-version" data-label="Version">${versionCell(update.currentTag, update.latestTag, true)}</td>
+                <td class="cell-asset" data-label="Asset">${assetCell(selectedAsset, 'No asset selected')}</td>
+                <td class="cell-actions">
                     <div class="row-actions">
-                        <button class="btn btn-success" data-action="update" data-url="${escapeHtml(update.repoUrl)}">Update</button>
+                        <button class="btn btn-success btn-row" type="button" data-action="update" data-url="${escapeHtml(update.repoUrl)}">${icon('update', 15)}<span>Update</span></button>
+                        ${iconButton('changelog', update.repoUrl, 'Changelog')}
                     </div>
                 </td>`;
             tbody.appendChild(tr);
@@ -857,26 +906,43 @@
         } catch { /* keep defaults */ }
     }
 
+    function describeCrashReports(status) {
+        const where = status.customServer ? 'your Crashdesk server' : 'the built-in Crashdesk server';
+        if (!status.server && status.level && status.level !== 'off') return 'Nothing is sent: enter a Crashdesk server.';
+        switch (status.level) {
+            case 'crashes': return `Crash reports are sent to ${where}.`;
+            case 'crashesAndLogs': return `Crash reports and logs are sent to ${where}.`;
+            case 'off': return 'Nothing is sent.';
+            default: return 'Nothing is sent until you choose.';
+        }
+    }
+
+    function showCrashReports(status) {
+        $('crashReportsDetails').textContent = status.details;
+        $('crashReportsModalDetails').textContent = status.details;
+        $('crashReportsTitle').textContent = status.question;
+        $('crashReportsLevel').value = status.level || 'off';
+        $('crashReportsServer').value = status.customServer || '';
+        $('crashReportsStatus').textContent = describeCrashReports(status);
+    }
+
     async function loadCrashReports() {
         try {
             const status = await apiRequest('settings/crash-reports');
-            $('crashReportsDetails').textContent = status.details;
-            $('crashReportsModalDetails').textContent = status.details;
-            $('crashReportsTitle').textContent = status.question;
-            $('crashReportsToggle').checked = status.enabled === true;
+            showCrashReports(status);
             // Asked once; dismissing the dialog without choosing asks again on the next visit.
-            if (status.enabled === null) showModal('crashReportsModal');
+            if (status.level === null) showModal('crashReportsModal');
         } catch { /* keep defaults */ }
     }
 
-    async function setCrashReports(enabled) {
+    async function setCrashReports(level, customServer) {
         try {
-            await apiRequest('settings/crash-reports', { method: 'PUT', body: { enabled } });
-            $('crashReportsToggle').checked = enabled;
-            createToast(enabled ? 'Crash reports will be sent' : 'Crash reports will not be sent', 'success');
+            await apiRequest('settings/crash-reports', { method: 'PUT', body: { level, customServer: customServer || null } });
+            const status = await apiRequest('settings/crash-reports');
+            showCrashReports(status);
+            createToast(describeCrashReports(status), 'success');
         } catch (err) {
-            $('crashReportsToggle').checked = !enabled;
-            createToast(`Failed to save crash report setting: ${err.message}`, 'error');
+            createToast(`Failed to save: ${err.message}`, 'error');
         }
     }
 
@@ -927,7 +993,7 @@
             renderUpdatesTable();
             renderConfigPreview();
             await loadSettingsInfo();
-        await loadCrashReports();
+            await loadCrashReports();
             await refreshHealth();
         } catch (err) {
             createToast(`Failed to clear data: ${err.message}`, 'error');
@@ -1066,9 +1132,21 @@
             input.type = input.type === 'password' ? 'text' : 'password';
         });
         $('reinstallAllBtn').addEventListener('click', reinstallAllRepos);
-        $('crashReportsToggle').addEventListener('change', (e) => setCrashReports(e.target.checked));
-        $('acceptCrashReports').addEventListener('click', () => { hideModal('crashReportsModal'); setCrashReports(true); });
-        $('declineCrashReports').addEventListener('click', () => { hideModal('crashReportsModal'); setCrashReports(false); });
+        $('saveCrashReportsBtn').addEventListener('click', async () => {
+            const btn = $('saveCrashReportsBtn');
+            setBusy(btn, true, 'Saving...');
+            try {
+                await setCrashReports($('crashReportsLevel').value, $('crashReportsServer').value.trim());
+            } finally {
+                setBusy(btn, false);
+            }
+        });
+        document.querySelectorAll('[data-crash-level]').forEach((button) => {
+            button.addEventListener('click', () => {
+                hideModal('crashReportsModal');
+                setCrashReports(button.dataset.crashLevel, $('crashReportsServer').value.trim());
+            });
+        });
         $('clearAllDataBtn').addEventListener('click', clearAllData);
 
         $('modalOverlay').addEventListener('click', () => {
@@ -1090,14 +1168,34 @@
         });
     }
 
+    async function initLogin() {
+        $('logoutBtn').addEventListener('click', async () => {
+            try {
+                await fetch('/api/auth/logout', { method: 'POST' });
+            } finally {
+                window.location.replace('/login.html');
+            }
+        });
+        try {
+            const me = await apiRequest('auth/me');
+            const userName = me?.userName ?? '';
+            $('currentUser').textContent = userName;
+            $('userAvatar').textContent = userName.charAt(0).toUpperCase();
+        } catch { /* apiRequest already redirects to the login page */ }
+    }
+
     async function init() {
         initActivity();
         bindEvents();
+        switchTab(location.hash.slice(1) || 'repositories', { updateUrl: false });
+        window.addEventListener('popstate', () => switchTab(location.hash.slice(1) || 'repositories', { updateUrl: false }));
+        await initLogin();
 
         await restoreActivityIfRunning();
 
         await refreshHealth();
         await loadSettingsInfo();
+        await loadCrashReports();
 
         try {
             const patStatus = await apiRequest('settings/pat');
