@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using GithubDownloader.Core;
 using GithubDownloader.Core.Configuration;
 using GithubDownloader.Core.Diagnostics;
+using GithubDownloader.Core.Installation;
 using GithubDownloader.Core.Operations;
 using GithubDownloader.Daemon.Hosting;
 using GithubDownloader.Daemon.Services;
@@ -67,13 +68,17 @@ public static class Program
             SecretsManager.Initialize("hofinga.gh-downloader.secret");
             AccessToken.Store = new BackgroundKeyringAccessTokenStore();
         }
-        await FileManager.LoadRepos();
+        SystemUnits.Enabled = SystemUnits.Supported;
+        // A package manager that is still running reads its package from the cache.
+        bool installing = PendingInstallation.Exists;
+        await FileManager.LoadRepos(clearCache: !installing);
 
         string? socketPath = DaemonListeners.SocketPath(options);
         DaemonListeners.Prepare(socketPath);
         await using WebApplication app = Build(options, settings, socketPath);
         await app.StartAsync();
         DaemonListeners.Protect(socketPath);
+        if (installing) app.Services.GetRequiredService<JobService>().RecoverInstallation();
         _ = Logger.LogI($"Daemon {AppInfo.Version} started ({options.ModeName} mode, {socketPath ?? "pipe"})");
 
         await app.WaitForShutdownAsync();

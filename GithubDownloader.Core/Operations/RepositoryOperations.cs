@@ -162,7 +162,8 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
         Dictionary<Repo, string> packages = [];
         foreach (Asset asset in assets)
             packages[asset.Repo] = await _installations.ReadDebianPackageNameAsync(asset.TempAssetPath);
-        if (!await _packages.InstallDebsAsync(assets.Select(asset => asset.TempAssetPath).ToList(), progressText)) return false;
+        if (!await _packages.InstallDebsAsync(assets.Select(asset => asset.TempAssetPath).ToList(), progressText,
+            assets.Select(asset => new PendingPackage(asset.Repo.Url, asset.Tag, packages[asset.Repo], "")).ToList())) return false;
         foreach (Asset asset in assets) asset.Repo.InstalledDebianPackage = packages[asset.Repo];
         return true;
     }

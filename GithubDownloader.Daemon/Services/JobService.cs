@@ -159,6 +159,18 @@ public sealed class JobService(JobQueue queue, RepositoryService repositories, S
         finally { events.LocalAppsChanged(); }
     }
 
+    /// <summary>
+    /// Records the result of a package installation that went on after the daemon was stopped. A job, because nothing
+    /// else can be installed until it is finished.
+    /// </summary>
+    public void RecoverInstallation() => queue.Enqueue(new JobRequest("recover", [], "Finishing an interrupted installation", AutomaticOrigin), async context =>
+    {
+        bool? succeeded = await PendingInstallation.RecoverAsync(context.Status, context.Cancellation);
+        context.Error = succeeded is null ? "It is not known whether the installation finished. Check for updates and reinstall if needed."
+            : "The installation that was still running failed.";
+        return succeeded == true;
+    });
+
     /// <summary>Replaces the configuration. A job, so that nothing else can start in between.</summary>
     public async Task ImportAsync(string path, string origin)
     {

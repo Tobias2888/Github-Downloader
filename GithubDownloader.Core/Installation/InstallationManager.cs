@@ -443,6 +443,8 @@ public sealed class InstallationManager
 
     private static async Task<CommandResult> RunCommandAsync(ProcessStartInfo start, Action<string> progress, string? rootPassword)
     {
+        // Only removals need administrator rights; the other commands just read package files.
+        if (SystemUnits.Enabled && Path.GetFileName(start.FileName) is "pkexec" or "sudo") start = SystemUnits.Wrap(start, SystemUnits.NewName());
         using Process process = new() { StartInfo = start };
         process.Start();
         Task<string> output = ReadOutputAsync(process.StandardOutput, progress);
