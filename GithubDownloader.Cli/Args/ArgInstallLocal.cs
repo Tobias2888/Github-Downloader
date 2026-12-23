@@ -1,3 +1,5 @@
+using GithubDownloader.Core.Enums;
+using GithubDownloader.Core.Installation;
 using GithubDownloader.Core.LocalApplications;
 using GithubDownloader.Core;
 using GithubDownloader.Core.Notifications;
@@ -20,7 +22,7 @@ internal static class ArgInstallLocal
                 ? await install(args[1], output.WriteLine, output.WriteLine, args.Length == 4 ? args[3] : null)
                 : await KdeOperationNotification.RunAsync("Installing local application",
                     (status, transfer, token) => LocalFileInstaller.InstallAsync(args[1], status,
-                        status, args.Length == 4 ? args[3] : null, operationProgress: transfer), output.WriteLine, cancellable: false);
+                        status, new InstallationContext(Platform.Terminal), args.Length == 4 ? args[3] : null, operationProgress: transfer), output.WriteLine, cancellable: false);
             output.WriteLine(success ? "Local file installed." : "Local file installation failed.");
             return success ? 0 : 1;
         }

@@ -139,7 +139,7 @@ public sealed class ArchiveAppLauncherTests : IDisposable
         Directory.CreateSymbolicLink(Path.Combine(app.ExtractionDirectory, "linked-directory"), outside);
         InstallationManager installations = new(_root, _root, (_, _) => throw new Exception("No commands needed."));
         LocalAppManager manager = new(LocalApps.Store, installations, Launcher);
-        Assert.Contains("including files created by the app", manager.GetUninstallDescription(app));
+        Assert.Contains("including files created by the app", LocalAppManager.GetUninstallDescription(app));
         Assert.True(await manager.UninstallAsync(app, _ => { }, _ => { }));
         Assert.False(Directory.Exists(app.ExtractionDirectory));
         Assert.False(File.Exists(Launcher.EntryPath(app)));

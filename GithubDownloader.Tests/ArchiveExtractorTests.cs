@@ -1,3 +1,4 @@
+using GithubDownloader.Core.Installation;
 using GithubDownloader.Core.Operations;
 using GithubDownloader.Core.Installation.Archives;
 using System.Formats.Tar;
@@ -31,8 +32,8 @@ public sealed class ArchiveExtractorTests : IDisposable
         await LoggerLib.Logger.CreateFileAsync();
 
         bool succeeded = bulk
-            ? await UpdateManager.UpdateReposAsync(new[] { repo }, _ => { }, _ => { })
-            : await UpdateManager.UpdateRepo(repo, _ => { }, _ => { });
+            ? await UpdateManager.UpdateReposAsync(new[] { repo }, _ => { }, _ => { }, InstallationContext.Terminal)
+            : await UpdateManager.UpdateRepo(repo, _ => { }, _ => { }, InstallationContext.Terminal);
 
         Assert.False(succeeded);
         Assert.Equal("v1", repo.CurrentInstallTag);

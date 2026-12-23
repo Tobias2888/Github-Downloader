@@ -12,7 +12,6 @@ public partial class UninstallRepoDialog : Window
     private readonly Repo? _repo;
     private readonly LocalApp? _localApp;
     private readonly bool _removeOnly;
-    private readonly InstallationManager _installations = new();
 
     public UninstallRepoDialog()
     {
@@ -51,9 +50,9 @@ public partial class UninstallRepoDialog : Window
         if (ConfirmUninstall is null) return;
         if (_localApp is not null)
             UninstallDetails.Text = _removeOnly ? "Removes this entry from GHD and deletes its saved installer versions. Installed app files and the source file you originally imported are kept."
-                : new LocalAppManager().GetUninstallDescription(_localApp);
+                : LocalAppManager.GetUninstallDescription(_localApp);
         else if (_repo is not null)
-            UninstallDetails.Text = _installations.GetUninstallDescription(_repo, PackageName.Text);
+            UninstallDetails.Text = InstallationManager.GetUninstallDescription(_repo, PackageName.Text);
         ConfirmUninstall.IsEnabled = _removeOnly || _repo is not null && (_localApp?.CanUninstall ?? _repo.CanUninstall)
             && (!_repo.NeedsDebianPackageName || InstallationManager.IsValidDebianPackageName(PackageName.Text?.Trim()))
             && (!_repo.NeedsArchPackageName || InstallationManager.IsValidArchPackageName(PackageName.Text?.Trim()));

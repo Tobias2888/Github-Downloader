@@ -14,7 +14,6 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 // GitHub token in a file only the service's account can read.
 AccessToken.Store = new FileAccessTokenStore(Path.Join(FileManager.AppdataPath, "github-token"));
 
-UpdateManager.CurPlatform = Platform.Terminal;
 Logger.LogDir = Path.Join(DirectoryHelper.GetAppDataDirPath(), "github-downloader", "logs");
 Logger.LogToTerminal = false;
 Logger.LogFirstChance = true;

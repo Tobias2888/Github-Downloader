@@ -31,8 +31,8 @@ public sealed class PackageManagerTests
     [Fact]
     public void InstallerAuthorizationIsIsolatedBetweenInstances()
     {
-        PackageInstaller desktop = new(Platform.Avalonia, null);
-        PackageInstaller terminal = new(Platform.Terminal, "test-password");
+        PackageInstaller desktop = new(new InstallationContext(Platform.Avalonia));
+        PackageInstaller terminal = new(new InstallationContext(Platform.Terminal, "test-password"));
         System.Diagnostics.ProcessStartInfo desktopStart = desktop.CreatePackageInstallStartInfo("apt-get");
         System.Diagnostics.ProcessStartInfo terminalStart = terminal.CreatePackageInstallStartInfo("apt-get");
         Assert.Equal("/usr/bin/pkexec", desktopStart.FileName);
@@ -40,6 +40,23 @@ public sealed class PackageManagerTests
         Assert.Equal("/usr/bin/sudo", terminalStart.FileName);
         Assert.True(terminalStart.RedirectStandardInput);
         Assert.DoesNotContain("test-password", terminalStart.ArgumentList);
+    }
+
+    [Fact]
+    public void RemovalUsesTheAuthorizationOfItsOwnOperation()
+    {
+        InstallationContext desktop = new(Platform.Avalonia);
+        InstallationContext terminal = new(Platform.Terminal, "test-password");
+        foreach (Func<string, InstallationContext, System.Diagnostics.ProcessStartInfo> create in new[]
+                 { InstallationManager.CreateDebianRemovalStartInfo, InstallationManager.CreateArchRemovalStartInfo })
+        {
+            Assert.Equal("/usr/bin/pkexec", create("some-package", desktop).FileName);
+            System.Diagnostics.ProcessStartInfo start = create("some-package", terminal);
+            Assert.Equal("/usr/bin/sudo", start.FileName);
+            Assert.True(start.RedirectStandardInput);
+            Assert.DoesNotContain("test-password", start.ArgumentList);
+        }
+        Assert.DoesNotContain("test-password", terminal.ToString());
     }
 
     [Theory]
@@ -66,33 +83,22 @@ public sealed class PackageManagerTests
     [InlineData(Platform.Avalonia, 127)]
     public async Task PacmanUsesAnElevatedUpgradeCommandAndPropagatesFailure(Platform platform, int exitCode)
     {
-        Platform previousPlatform = UpdateManager.CurPlatform;
-        string? previousPassword = UpdateManager.RootPassword;
-        try
+        PackageInstaller packages = new(new InstallationContext(platform, "test-password"));
+        string path = Path.GetFullPath("package with 'quotes'.pkg.tar.zst");
+        bool called = false;
+        bool result = await packages.InstallArchPackageAsync(path, _ => { }, (start, _) =>
         {
-            UpdateManager.CurPlatform = platform;
-            UpdateManager.RootPassword = "test-password";
-            string path = Path.GetFullPath("package with 'quotes'.pkg.tar.zst");
-            bool called = false;
-            bool result = await UpdateManager.InstallArchPackageAsync(path, _ => { }, (start, _) =>
-            {
-                called = true;
-                Assert.Equal(platform == Platform.Avalonia ? "/usr/bin/pkexec" : "/usr/bin/sudo", start.FileName);
-                Assert.Equal(platform == Platform.Terminal, start.RedirectStandardInput);
-                string[] arguments = start.ArgumentList.ToArray();
-                Assert.Equal(new[] { "/usr/bin/pacman", "-U", "--noconfirm", "--", path }, arguments.TakeLast(5));
-                Assert.DoesNotContain("test-password", arguments);
-                Assert.False(start.UseShellExecute);
-                return Task.FromResult(exitCode);
-            });
-            Assert.True(called);
-            Assert.Equal(exitCode == 0, result);
-        }
-        finally
-        {
-            UpdateManager.CurPlatform = previousPlatform;
-            UpdateManager.RootPassword = previousPassword;
-        }
+            called = true;
+            Assert.Equal(platform == Platform.Avalonia ? "/usr/bin/pkexec" : "/usr/bin/sudo", start.FileName);
+            Assert.Equal(platform == Platform.Terminal, start.RedirectStandardInput);
+            string[] arguments = start.ArgumentList.ToArray();
+            Assert.Equal(new[] { "/usr/bin/pacman", "-U", "--noconfirm", "--", path }, arguments.TakeLast(5));
+            Assert.DoesNotContain("test-password", arguments);
+            Assert.False(start.UseShellExecute);
+            return Task.FromResult(exitCode);
+        });
+        Assert.True(called);
+        Assert.Equal(exitCode == 0, result);
     }
 
     [Theory]

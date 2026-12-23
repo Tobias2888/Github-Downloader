@@ -221,7 +221,7 @@ public partial class RepoDetailsView : UserControl
         DesktopEntryArgumentsDialog dialog = new(repo.DesktopEntryArguments, async arguments =>
         {
             if (application.DownloadStatusViewModel.IsUpdating) throw new InvalidOperationException("Wait for the current operation to finish.");
-            await new LocalAppManager().SetDesktopEntryArgumentsAsync(repo, arguments, _ => { });
+            await new LocalAppManager(App.Installation).SetDesktopEntryArgumentsAsync(repo, arguments, _ => { });
             FileManager.SaveRepos();
         });
         await dialog.ShowDialog(owner);

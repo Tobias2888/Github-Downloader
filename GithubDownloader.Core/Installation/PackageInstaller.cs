@@ -12,7 +12,7 @@ namespace GithubDownloader.Core.Installation;
 using Asset = GithubDownloader.Core.Operations.RepositoryAsset;
 
 /// <summary>Runs native installers using authorization captured at the start of an operation.</summary>
-internal sealed class PackageInstaller(Platform platform, string? rootPassword)
+internal sealed class PackageInstaller(InstallationContext context)
 {
     internal static bool IsInstallerAsset(string name) =>
         IsInstallerAsset(name, OperatingSystem.IsLinux(), InstallationManager.CanInstallDebianPackages, InstallationManager.CanInstallArchPackages);
@@ -25,15 +25,16 @@ internal sealed class PackageInstaller(Platform platform, string? rootPassword)
             || extension is ".exe" or ".msi";
     }
 
-    private readonly Platform _platform = platform;
-    private readonly string? _rootPassword = rootPassword;
+    private readonly InstallationContext _context = context;
+    private readonly Platform _platform = context.Platform;
+    private readonly string? _rootPassword = context.RootPassword;
     internal async Task<bool> InstallAssetAsync(Asset asset, Action<string> progressText)
     {
         if (InstallationManager.CanInstallArchPackages && InstallationManager.IsArchPackageFile(asset.TempAssetPath))
             return await InstallArchAssetAsync(asset, progressText);
         if (OperatingSystem.IsLinux() && asset.TempAssetPath.EndsWith(".deb", StringComparison.OrdinalIgnoreCase))
         {
-            InstallationManager installations = new();
+            InstallationManager installations = new(_context);
             string package = await installations.ReadDebianPackageNameAsync(asset.TempAssetPath);
             if (!await InstallDebsAsync([asset.TempAssetPath], progressText)) return false;
             asset.Repo.InstalledDebianPackage = package;
@@ -236,7 +237,7 @@ internal sealed class PackageInstaller(Platform platform, string? rootPassword)
     internal async Task<bool> InstallArchAssetAsync(Asset asset, Action<string> progressText,
         InstallationManager? installations = null, Func<ProcessStartInfo, Action<string>, Task<int>>? run = null)
     {
-        installations ??= new();
+        installations ??= new(_context);
         string package = await installations.ReadArchPackageNameAsync(asset.TempAssetPath);
         if (!await InstallArchPackageAsync(asset.TempAssetPath, progressText, run)) return false;
         asset.Repo.InstalledArchPackage = package;

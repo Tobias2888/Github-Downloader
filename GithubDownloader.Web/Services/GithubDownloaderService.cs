@@ -298,10 +298,10 @@ public class GithubDownloaderService : IGithubDownloaderService
             (Action<string> statusAction, Action<string> progressAction) = CreateCallbacks();
 
             Dictionary<Repo, HistoryStatus> outcomes = [];
-            bool installOk = await UpdateManager.UpdateReposAsync(repos, statusAction, progressAction, downloadAnyways,
+            bool installOk = await UpdateManager.UpdateReposAsync(repos, statusAction, progressAction,
+                new InstallationContext(Platform.Terminal, password), downloadAnyways,
                 (repo, result) => outcomes[repo] = result, respectExclusions: !downloadAnyways,
-                operationProgress: _tracker.SetOperationProgress,
-                installation: new InstallationContext(Platform.Terminal, password));
+                operationProgress: _tracker.SetOperationProgress);
             FileManager.SaveRepos();
             List<Repo> changedRepos = repos.Where(repo => outcomes.GetValueOrDefault(repo) == HistoryStatus.Succeeded
                 && !repo.IsDownloadOnly).ToList();

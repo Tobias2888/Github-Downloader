@@ -1,6 +1,5 @@
 using GithubDownloader.Core.Configuration;
 using System.Diagnostics;
-using GithubDownloader.Core.Enums;
 using GithubDownloader.Core.Models;
 
 namespace GithubDownloader.Core.Installation;
@@ -12,10 +11,10 @@ public sealed class WindowsSelfUpdate
     public bool ShutdownRequested { get; private set; }
 
     internal static bool IsSelfUpdate(Repo repo) => ShouldHandle(repo, OperatingSystem.IsWindows(),
-        UpdateManager.CurPlatform, Environment.ProcessPath);
+        Environment.ProcessPath);
 
-    internal static bool ShouldHandle(Repo repo, bool windows, Platform platform, string? processPath)
-        => windows && platform == Platform.Avalonia
+    internal static bool ShouldHandle(Repo repo, bool windows, string? processPath)
+        => windows
             && string.Equals(Path.GetFileName(processPath), "Github-Downloader.exe", StringComparison.OrdinalIgnoreCase)
             && IsOwnInstaller(repo);
 
@@ -74,7 +73,7 @@ public sealed class WindowsSelfUpdate
 
     public static void Initialize(IEnumerable<Repo> repositories)
     {
-        if (!OperatingSystem.IsWindows() || UpdateManager.CurPlatform != Platform.Avalonia
+        if (!OperatingSystem.IsWindows()
             || !string.Equals(Path.GetFileName(Environment.ProcessPath), "Github-Downloader.exe", StringComparison.OrdinalIgnoreCase))
             return;
 

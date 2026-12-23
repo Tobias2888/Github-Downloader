@@ -1,3 +1,4 @@
+using GithubDownloader.Core.Enums;
 using GithubDownloader.Core.Operations;
 using GithubDownloader.Core.Installation;
 using GithubDownloader.Core.History;
@@ -383,17 +384,12 @@ public sealed class OperationHistoryTests : IDisposable
         Repo repo = NewRepo();
         repo.Url = "https://private.example/repo?token=" + secret;
         repo.DownloadUrls = [repo.Url];
-        UpdateManager.RootPassword = secret;
-        try
-        {
-            await Run(repo, install: _ => throw new IOException("Installer output: " + repo.Url + " password=" + secret));
-            string json = File.ReadAllText(HistoryPath);
-            Assert.DoesNotContain(secret, json);
-            Assert.DoesNotContain("https://", json);
-            Assert.DoesNotContain("Installer output", json);
-            Assert.Contains(Store.Query().Entries, entry => entry.Outcome == HistoryOutcome.InstallFailed);
-        }
-        finally { UpdateManager.RootPassword = null; }
+        await Run(repo, installation: new InstallationContext(Platform.Terminal, secret), install: _ => throw new IOException("Installer output: " + repo.Url + " password=" + secret));
+        string json = File.ReadAllText(HistoryPath);
+        Assert.DoesNotContain(secret, json);
+        Assert.DoesNotContain("https://", json);
+        Assert.DoesNotContain("Installer output", json);
+        Assert.Contains(Store.Query().Entries, entry => entry.Outcome == HistoryOutcome.InstallFailed);
     }
 
     [Theory]
@@ -468,9 +464,9 @@ public sealed class OperationHistoryTests : IDisposable
         Assert.False(Directory.Exists(config));
     }
 
-    private Task<HistoryStatus> Run(Repo repo, Func<RepositoryAsset, Task<bool>>? install = null) =>
+    private Task<HistoryStatus> Run(Repo repo, Func<RepositoryAsset, Task<bool>>? install = null, InstallationContext? installation = null) =>
         UpdateManager.RunRepositoryAsync(repo, _ => { }, _ => { }, downloadFile: WriteDownload,
-            installAsset: install ?? (_ => Task.FromResult(true)), cachePath: _root);
+            installAsset: install ?? (_ => Task.FromResult(true)), cachePath: _root, installation: installation);
 
     private static Task WriteDownload(string url, string path, IProgress<double> progress)
     {

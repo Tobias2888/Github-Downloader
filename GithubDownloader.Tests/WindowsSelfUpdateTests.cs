@@ -34,17 +34,16 @@ public sealed class WindowsSelfUpdateTests : IDisposable
     {
         Repo repo = OwnRepository();
         string executable = Path.Combine(_root, "Github-Downloader.exe");
-        Assert.True(WindowsSelfUpdate.ShouldHandle(repo, true, Platform.Avalonia, executable));
-        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, false, Platform.Avalonia, executable));
-        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, Platform.Terminal, executable));
-        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, Platform.Avalonia, Path.Combine(_root, "ghd.exe")));
+        Assert.True(WindowsSelfUpdate.ShouldHandle(repo, true, executable));
+        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, false, executable));
+        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, Path.Combine(_root, "ghd.exe")));
         repo.Name = "someone-else/Github-Downloader";
-        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, Platform.Avalonia, executable));
+        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, executable));
         repo.Name = "Tobias2888/Github-Downloader";
         repo.Url = "https://example.com/repos/Tobias2888/Github-Downloader/releases/latest";
-        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, Platform.Avalonia, executable));
+        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, executable));
         repo = OwnRepository("github-downloader.zip");
-        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, Platform.Avalonia, executable));
+        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, executable));
     }
 
     [Fact]

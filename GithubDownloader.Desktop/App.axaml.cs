@@ -1,3 +1,4 @@
+using GithubDownloader.Core.Enums;
 using GithubDownloader.Core.Installation;
 using GithubDownloader.Core.Configuration;
 using System;
@@ -112,6 +113,9 @@ public partial class App : Application
         return succeeded;
     }
 
+    /// <summary>Desktop operations ask for administrator rights in the system's password dialog.</summary>
+    internal static readonly InstallationContext Installation = new(Platform.Avalonia);
+
     public async Task<bool> UpdateRepoAsync(Repo repo, bool reinstall = false, bool checkForUpdates = false)
     {
         _ = Logger.LogI(reinstall ? "Repository reinstall requested" : "Repository update requested");
@@ -123,7 +127,7 @@ public partial class App : Application
 
             performedUpdate = reinstall || !repo.IsUpToDate;
             return await UpdateManager.UpdateRepo(repo, DownloadStatusViewModel.LogStatus,
-                DownloadStatusViewModel.LogProgress, reinstall, null, cancellationToken,
+                DownloadStatusViewModel.LogProgress, Installation, reinstall, null, cancellationToken,
                 selectArchiveExecutable: SelectRepositoryArchiveExecutableAsync, operationProgress: DownloadStatusViewModel.ReportProgress);
         }, $"{(reinstall ? "Reinstalling" : "Updating")} {repo.Name}");
         if (succeeded && performedUpdate && !DownloadStatusViewModel.CompletionNotificationHandled)
@@ -146,7 +150,7 @@ public partial class App : Application
                     return false;
 
                 return await UpdateManager.UpdateReposAsync(repositories,
-                    DownloadStatusViewModel.LogStatus, DownloadStatusViewModel.LogProgress,
+                    DownloadStatusViewModel.LogStatus, DownloadStatusViewModel.LogProgress, Installation,
                     downloadAnyways: true, respectExclusions: false,
                     operationProgress: DownloadStatusViewModel.ReportProgress, cancellationToken: cancellationToken,
                     selectArchiveExecutable: SelectRepositoryArchiveExecutableAsync);
@@ -183,7 +187,7 @@ public partial class App : Application
         }
         _ = Logger.LogI("Repository uninstall confirmed");
 
-        InstallationManager installations = new();
+        InstallationManager installations = new(Installation);
         await DownloadStatusViewModel.RunAsync(() => installations.UninstallAsync(repo,
             DownloadStatusViewModel.LogStatus, DownloadStatusViewModel.LogProgress, package), "Uninstall Status");
         FileManager.SaveRepos();

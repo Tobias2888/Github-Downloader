@@ -15,10 +15,13 @@ public sealed class LocalAppManager
     private readonly LocalAppStore _store;
     private readonly InstallationManager _installations;
     private readonly ArchiveAppLauncher _launcher;
+    private readonly InstallationContext _context;
 
-    public LocalAppManager() : this(LocalApps.Store, new()) { }
-    internal LocalAppManager(LocalAppStore store, InstallationManager installations, ArchiveAppLauncher? launcher = null)
+    public LocalAppManager(InstallationContext context) : this(LocalApps.Store, new(context), context: context) { }
+    internal LocalAppManager(LocalAppStore store, InstallationManager installations, ArchiveAppLauncher? launcher = null,
+        InstallationContext? context = null)
     {
+        _context = context ?? InstallationContext.Terminal;
         _store = store;
         _installations = installations;
         _launcher = launcher ?? new();
@@ -28,7 +31,7 @@ public sealed class LocalAppManager
         Func<string, IReadOnlyList<string>, Task<string?>>? selectExecutable = null, Action<OperationProgress>? operationProgress = null) =>
         LocalFileInstaller.InstallAsync(app.InstallerPath, status, progress,
             app.Kind == LocalAppKind.Archive ? app.ExtractionDirectory : null, null, FileManager.CachePath,
-            LocalInstallerRetention.LoadLimit(), selectExecutable, _launcher, existingAppId: app.Id, operationProgress: operationProgress);
+            LocalInstallerRetention.LoadLimit(), selectExecutable, _launcher, existingAppId: app.Id, operationProgress: operationProgress, installation: _context);
 
     public async Task SetDesktopEntryArgumentsAsync(LocalApp app, string arguments, Action<string> progress)
     {
@@ -102,7 +105,7 @@ public sealed class LocalAppManager
         ArchiveExtractor.EnsureNoLinks(selected.Path);
         return LocalFileInstaller.InstallAsync(selected.Path, status, progress,
             current.Kind == LocalAppKind.Archive ? current.ExtractionDirectory : null, null, FileManager.CachePath,
-            LocalInstallerRetention.LoadLimit(), selectExecutable, _launcher, existingAppId: current.Id, operationProgress: operationProgress);
+            LocalInstallerRetention.LoadLimit(), selectExecutable, _launcher, existingAppId: current.Id, operationProgress: operationProgress, installation: _context);
     }
 
     public Task<bool> InstallNewArchiveVersionAsync(LocalApp app, string path, Action<string> status, Action<string> progress,
@@ -115,10 +118,10 @@ public sealed class LocalAppManager
         string? destination = string.IsNullOrWhiteSpace(current.ExtractionDirectory)
             ? extractionDirectory : current.ExtractionDirectory;
         return LocalFileInstaller.InstallAsync(path, status, progress, destination, null, FileManager.CachePath,
-            LocalInstallerRetention.LoadLimit(), selectExecutable, _launcher, existingAppId: current.Id, operationProgress: operationProgress);
+            LocalInstallerRetention.LoadLimit(), selectExecutable, _launcher, existingAppId: current.Id, operationProgress: operationProgress, installation: _context);
     }
 
-    public string GetUninstallDescription(LocalApp app) => (app.Kind switch
+    public static string GetUninstallDescription(LocalApp app) => (app.Kind switch
     {
         LocalAppKind.Archive => "Removes the extracted application folder, including files created by the app, and its application-menu entry. Your original archive is kept.",
         LocalAppKind.AppImage => "Removes the AppImage and its application-menu entry. Your original file is kept.",

@@ -20,8 +20,6 @@ public static class UpdateManager
 {
     private static readonly RepositoryCatalog Catalog = new(FileManager.SaveRepos);
     public static ObservableCollection<Repo> Repos { get => Catalog.Repos; set => Catalog.Repos = value; }
-    public static Platform CurPlatform { get; set; }
-    public static string? RootPassword { get; set; }
     public static event Action<string>? RepositoryStarted;
     internal static void NotifyRepositoryStarted(string name) => RepositoryStarted?.Invoke(name);
     public static WindowsSelfUpdate SelfUpdate { get; } = new();
@@ -43,15 +41,15 @@ public static class UpdateManager
         PackageInstaller.IsInstallerAsset(name, linux, debian, arch);
 
     public static async Task<bool> UpdateRepo(Repo repo, Action<string> statusText,
-        Action<string> progressText, bool downloadAnyways = false, Action<DownloadProgress>? transferProgress = null, CancellationToken cancellationToken = default,
+        Action<string> progressText, InstallationContext installation, bool downloadAnyways = false, Action<DownloadProgress>? transferProgress = null, CancellationToken cancellationToken = default,
         Func<string, IReadOnlyList<string>, Task<string?>>? selectArchiveExecutable = null, Action<OperationProgress>? operationProgress = null)
-        => await RunRepositoryAsync(repo, statusText, progressText, downloadAnyways, transferProgress: transferProgress, cancellationToken: cancellationToken, selectArchiveExecutable: selectArchiveExecutable, operationProgress: operationProgress) is not HistoryStatus.Failed;
+        => await RunRepositoryAsync(repo, statusText, progressText, downloadAnyways, transferProgress: transferProgress, cancellationToken: cancellationToken, selectArchiveExecutable: selectArchiveExecutable, operationProgress: operationProgress, installation: installation) is not HistoryStatus.Failed;
 
     public static Task<bool> UpdateReposAsync(IEnumerable<Repo> repos, Action<string> statusText,
-        Action<string> progressText, bool downloadAnyways = false,
+        Action<string> progressText, InstallationContext installation, bool downloadAnyways = false,
         Action<Repo, HistoryStatus>? completed = null, bool respectExclusions = true,
         Action<DownloadProgress>? transferProgress = null, CancellationToken cancellationToken = default,
-        Func<string, IReadOnlyList<string>, Task<string?>>? selectArchiveExecutable = null, Action<OperationProgress>? operationProgress = null, InstallationContext? installation = null) =>
+        Func<string, IReadOnlyList<string>, Task<string?>>? selectArchiveExecutable = null, Action<OperationProgress>? operationProgress = null) =>
         RunBatchAsync(repos, statusText, progressText, downloadAnyways, downloadOnly: false,
             completed: completed, respectExclusions: respectExclusions, transferProgress: transferProgress, cancellationToken: cancellationToken, selectArchiveExecutable: selectArchiveExecutable, operationProgress: operationProgress, installation: installation);
 
@@ -60,9 +58,8 @@ public static class UpdateManager
         Action<DownloadProgress>? transferProgress = null, CancellationToken cancellationToken = default, Action<OperationProgress>? operationProgress = null) =>
         RunBatchAsync(repos, statusText, progressText, downloadAnyways, downloadOnly: true, completed: completed, transferProgress: transferProgress, cancellationToken: cancellationToken, operationProgress: operationProgress);
 
-    private static RepositoryOperations Operations => CreateOperations();
-    private static RepositoryOperations CreateOperations(InstallationContext? installation = null) => new(OperationHistory.Store, SelfUpdate,
-        installation is null ? Packages : new PackageInstaller(installation.Platform, installation.RootPassword),
+    private static RepositoryOperations CreateOperations(InstallationContext? installation) => new(OperationHistory.Store, SelfUpdate,
+        installation ?? InstallationContext.Terminal,
         new RepositoryDownloads(OperationHistory.Store, () => AccessToken.Lookup() ?? ""));
     internal static Task<bool> RunBatchAsync(IEnumerable<Repo> repos, Action<string> statusText,
         Action<string> progressText, bool force, bool downloadOnly,
@@ -81,27 +78,24 @@ public static class UpdateManager
         Func<string, string, IProgress<double>, Task>? downloadFile = null,
         Func<Asset, Task<bool>>? installAsset = null, string? cachePath = null,
         Action<DownloadProgress>? transferProgress = null, CancellationToken cancellationToken = default,
-        Func<string, IReadOnlyList<string>, Task<string?>>? selectArchiveExecutable = null, Action<OperationProgress>? operationProgress = null) =>
-        Operations.RunRepositoryAsync(repo, statusText, progressText, force, downloadOnly, batchId, respectExclusion,
+        Func<string, IReadOnlyList<string>, Task<string?>>? selectArchiveExecutable = null, Action<OperationProgress>? operationProgress = null, InstallationContext? installation = null) =>
+        CreateOperations(installation).RunRepositoryAsync(repo, statusText, progressText, force, downloadOnly, batchId, respectExclusion,
             downloadFile, installAsset, cachePath, transferProgress, cancellationToken, selectArchiveExecutable, operationProgress);
 
     internal static Task<bool> UpdateReposAsync(List<Asset?> assets, Action<string> statusText,
         Action<string> progressText, Func<Asset, Task<bool>>? installAsset = null) =>
-        Operations.UpdateReposAsync(assets, statusText, progressText, installAsset);
+        CreateOperations(null).UpdateReposAsync(assets, statusText, progressText, installAsset);
 
     internal static Task<bool> ApplyAssetAsync(Asset asset, Action<string> statusText,
         Action<string> progressText, bool downloadOnly, Func<Asset, Task<bool>>? installAsset,
         Func<string, IReadOnlyList<string>, Task<string?>>? selectArchiveExecutable = null,
         ArchiveAppLauncher? archiveLauncher = null, Action<OperationProgress>? operationProgress = null,
-        InstallationManager? installations = null) =>
-        Operations.ApplyAssetAsync(asset, statusText, progressText, downloadOnly, installAsset, selectArchiveExecutable,
+        InstallationManager? installations = null, InstallationContext? installation = null) =>
+        CreateOperations(installation).ApplyAssetAsync(asset, statusText, progressText, downloadOnly, installAsset, selectArchiveExecutable,
             archiveLauncher, operationProgress, installations);
 
-    private static PackageInstaller Packages => new(CurPlatform, RootPassword);
-    internal static ProcessStartInfo CreatePackageInstallStartInfo(string manager) => Packages.CreatePackageInstallStartInfo(manager);
+    private static PackageInstaller Packages => new(InstallationContext.Terminal);
     internal static Task<bool> InstallArchAssetAsync(Asset asset, Action<string> progress, InstallationManager? installations = null,
         Func<ProcessStartInfo, Action<string>, Task<int>>? run = null) => Packages.InstallArchAssetAsync(asset, progress, installations, run);
-    internal static Task<bool> InstallArchPackageAsync(string path, Action<string> progress,
-        Func<ProcessStartInfo, Action<string>, Task<int>>? run = null) => Packages.InstallArchPackageAsync(path, progress, run);
     internal static Task<int> RunPackageInstallCommandAsync(ProcessStartInfo start, Action<string> progress) => Packages.RunPackageInstallCommandAsync(start, progress);
 }

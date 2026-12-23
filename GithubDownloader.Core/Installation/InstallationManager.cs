@@ -28,12 +28,16 @@ public sealed class InstallationManager
     private readonly string _desktopDirectory;
     private readonly Func<ProcessStartInfo, Action<string>, Task<CommandResult>> _run;
 
-    public InstallationManager() : this(FileManager.AppImagesPath,
-        Path.Combine(DirectoryHelper.GetUserDirPath(), ".local", "share", "applications"), RunCommandAsync) { }
+    private readonly InstallationContext _context;
+
+    public InstallationManager(InstallationContext context) : this(FileManager.AppImagesPath,
+        Path.Combine(DirectoryHelper.GetUserDirPath(), ".local", "share", "applications"),
+        (start, progress) => RunCommandAsync(start, progress, context.RootPassword), context) { }
 
     internal InstallationManager(string appImagesDirectory, string desktopDirectory,
-        Func<ProcessStartInfo, Action<string>, Task<CommandResult>> run)
+        Func<ProcessStartInfo, Action<string>, Task<CommandResult>> run, InstallationContext? context = null)
     {
+        _context = context ?? InstallationContext.Terminal;
         _appImagesDirectory = appImagesDirectory;
         _desktopDirectory = desktopDirectory;
         _run = run;
@@ -282,7 +286,7 @@ public sealed class InstallationManager
         }
     }
 
-    public string GetUninstallDescription(Repo repo, string? legacyDebianPackage = null)
+    public static string GetUninstallDescription(Repo repo, string? legacyDebianPackage = null)
     {
         if (!repo.CanUninstall)
             return "This installation must be removed manually.";
@@ -317,21 +321,21 @@ public sealed class InstallationManager
         return string.Join(" ", actions);
     }
 
-    internal static ProcessStartInfo CreateArchRemovalStartInfo(string package)
+    internal static ProcessStartInfo CreateArchRemovalStartInfo(string package, InstallationContext context)
     {
         if (!IsValidArchPackageName(package)) throw new ArgumentException("Invalid Arch package name.", nameof(package));
-        ProcessStartInfo start = UpdateManager.CreatePackageInstallStartInfo(ArchInstallerPath);
+        ProcessStartInfo start = new PackageInstaller(context).CreatePackageInstallStartInfo(ArchInstallerPath);
         foreach (string argument in new[] { "-R", "--noconfirm", "--", package })
             start.ArgumentList.Add(argument);
         return start;
     }
 
-    internal static ProcessStartInfo CreateDebianRemovalStartInfo(string package)
+    internal static ProcessStartInfo CreateDebianRemovalStartInfo(string package, InstallationContext context)
     {
         if (!IsValidDebianPackageName(package)) throw new ArgumentException("Invalid Debian package name.", nameof(package));
-        bool desktop = UpdateManager.CurPlatform == Platform.Avalonia;
+        bool desktop = context.Platform == Platform.Avalonia;
         ProcessStartInfo start = CreateStartInfo(desktop ? "/usr/bin/pkexec" : "/usr/bin/sudo");
-        if (!desktop && !string.IsNullOrEmpty(UpdateManager.RootPassword))
+        if (!desktop && !string.IsNullOrEmpty(context.RootPassword))
         {
             start.ArgumentList.Add("-S");
             start.ArgumentList.Add("-p");
@@ -355,7 +359,7 @@ public sealed class InstallationManager
         status($"Uninstalling {repo.Name}...");
         progress("Removing Debian package");
         // Command output can contain user paths; do not put it in activity logs.
-        CommandResult result = await _run(CreateDebianRemovalStartInfo(package), _ => { });
+        CommandResult result = await _run(CreateDebianRemovalStartInfo(package, _context), _ => { });
         if (result.ExitCode != 0)
         {
             _ = Logger.LogE($"Debian package removal failed (exit code {result.ExitCode})");
@@ -374,7 +378,7 @@ public sealed class InstallationManager
         _ = Logger.LogI("Removing Arch package");
         status($"Uninstalling {repo.Name}...");
         progress("Removing Arch package");
-        CommandResult result = await _run(CreateArchRemovalStartInfo(package), _ => { });
+        CommandResult result = await _run(CreateArchRemovalStartInfo(package, _context), _ => { });
         if (result.ExitCode != 0)
         {
             _ = Logger.LogE($"Arch package removal failed (exit code {result.ExitCode})");
@@ -437,7 +441,7 @@ public sealed class InstallationManager
         RedirectStandardOutput = true, RedirectStandardError = true
     };
 
-    private static async Task<CommandResult> RunCommandAsync(ProcessStartInfo start, Action<string> progress)
+    private static async Task<CommandResult> RunCommandAsync(ProcessStartInfo start, Action<string> progress, string? rootPassword)
     {
         using Process process = new() { StartInfo = start };
         process.Start();
@@ -445,7 +449,7 @@ public sealed class InstallationManager
         Task<string> errors = ReadOutputAsync(process.StandardError, progress);
         if (start.RedirectStandardInput)
         {
-            await process.StandardInput.WriteLineAsync(UpdateManager.RootPassword);
+            await process.StandardInput.WriteLineAsync(rootPassword);
             process.StandardInput.Close();
         }
         await process.WaitForExitAsync();

@@ -151,7 +151,7 @@ public partial class HomeView : UserControl
                 foreach ((string path, string? destination) in installations)
                 {
                     bool succeeded = await LocalFileInstaller.InstallAsync(path,
-                        _downloadStatusViewModel.LogStatus, _downloadStatusViewModel.LogProgress, destination,
+                        _downloadStatusViewModel.LogStatus, _downloadStatusViewModel.LogProgress, App.Installation, destination,
                         (directory, candidates) => ArchiveExecutablePicker.SelectAsync(this, directory, candidates), operationProgress: _downloadStatusViewModel.ReportProgress);
                     allInstalled &= succeeded;
                 }
@@ -297,7 +297,7 @@ public partial class HomeView : UserControl
     public async void BtnUpdateAll_OnClick(object? sender, RoutedEventArgs e)
     {
         await ((App)Application.Current!).RunDownloadsAsync(cancellationToken => UpdateManager.UpdateReposAsync(UpdateManager.Repos,
-            _downloadStatusViewModel.LogStatus, _downloadStatusViewModel.LogProgress,
+            _downloadStatusViewModel.LogStatus, _downloadStatusViewModel.LogProgress, App.Installation,
             operationProgress: _downloadStatusViewModel.ReportProgress, cancellationToken: cancellationToken,
             selectArchiveExecutable: ((App)Application.Current!).SelectRepositoryArchiveExecutableAsync),
             UpdateManager.Repos.Where(repo => !repo.ExcludedFromDownloadAll && !repo.IsUpToDate));

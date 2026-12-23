@@ -13,7 +13,7 @@ namespace GithubDownloader.Desktop.Views;
 public partial class LocalAppSettingsDialog : Window
 {
     private readonly LocalApp _app;
-    private readonly LocalAppManager _manager = new();
+    private readonly LocalAppManager _manager = new(App.Installation);
 
     public LocalAppSettingsDialog() : this(new LocalApp
     {

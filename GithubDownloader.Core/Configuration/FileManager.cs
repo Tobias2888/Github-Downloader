@@ -2,7 +2,6 @@ using System.Collections.ObjectModel;
 using System.Text.Json;
 using FileLib;
 using GithubDownloader.Core.Models;
-using GithubDownloader.Core.Enums;
 using LoggerLib;
 
 namespace GithubDownloader.Core.Configuration;
@@ -43,7 +42,7 @@ public static class FileManager
     /// Clears the shared download cache. Pass false for read-only callers, which must not delete
     /// files another running instance may still be downloading.
     /// </param>
-    public static async Task LoadRepos(bool refreshDetails = true, bool clearCache = true)
+    public static async Task LoadRepos(bool refreshDetails = false, bool clearCache = true)
     {
         _ = Logger.LogI("Repository configuration load started");
         try
@@ -66,7 +65,7 @@ public static class FileManager
             UpdateManager.Repos ??= [];
             UpdateManager.WatchRepos();
 
-            if (!refreshDetails || UpdateManager.CurPlatform != Platform.Avalonia)
+            if (!refreshDetails)
             {
                 _ = Logger.LogI("Repository configuration loaded");
                 return;
@@ -120,7 +119,7 @@ public static class FileManager
         }
     }
 
-    public static async Task ImportRepoConfig(string sourceFile)
+    public static async Task ImportRepoConfig(string sourceFile, bool refreshDetails = false)
     {
         _ = Logger.LogI("Configuration import started");
         try
@@ -132,7 +131,7 @@ public static class FileManager
             }
 
             File.Copy(sourceFile, Path.Join(AppdataPath, "repos.json"), true);
-            await LoadRepos();
+            await LoadRepos(refreshDetails);
 
             foreach (Repo repo in UpdateManager.Repos)
             {

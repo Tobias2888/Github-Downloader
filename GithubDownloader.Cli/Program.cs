@@ -1,3 +1,4 @@
+using GithubDownloader.Core.Installation;
 using GithubDownloader.Core.Configuration;
 using FileLib;
 using GithubDownloader.Cli.Args;
@@ -70,7 +71,6 @@ public static class Program
         // Local installs need neither repository refresh nor shared-cache clearing.
         if (args[0] == "install-local")
         {
-            UpdateManager.CurPlatform = Platform.Terminal;
             return await ArgInstallLocal.ExecuteAsync(args, Console.Out, Console.Error);
         }
 
@@ -79,7 +79,6 @@ public static class Program
             SecretsManager.Initialize("hofinga.gh-downloader.secret");
         }
         
-        UpdateManager.CurPlatform = Platform.Terminal;
 
         // Only commands that download use the cache; the others must not delete files that a
         // running desktop or web instance may still be downloading.
@@ -243,7 +242,7 @@ public static class Program
             await UpdateManager.SearchForUpdates(UpdateManager.Repos, Console.WriteLine);
             success = await KdeOperationNotification.RunAsync(reinstall ? "Reinstalling repositories" : "Updating repositories",
                 (status, transfer, token) => UpdateManager.UpdateReposAsync(UpdateManager.Repos,
-                    status, status, reinstall, operationProgress: transfer, cancellationToken: token), Console.WriteLine);
+                    status, status, new InstallationContext(Platform.Terminal), reinstall, operationProgress: transfer, cancellationToken: token), Console.WriteLine);
         }
         else
         {
@@ -256,7 +255,7 @@ public static class Program
             await UpdateManager.SearchForUpdates(repo, Console.WriteLine);
             success = await KdeOperationNotification.RunAsync($"{(reinstall ? "Reinstalling" : "Updating")} {repo.Name}",
                 (status, transfer, token) => UpdateManager.UpdateRepo(repo,
-                    status, status, reinstall, operationProgress: transfer, cancellationToken: token), Console.WriteLine);
+                    status, status, new InstallationContext(Platform.Terminal), reinstall, operationProgress: transfer, cancellationToken: token), Console.WriteLine);
         }
 
         FileManager.SaveRepos();

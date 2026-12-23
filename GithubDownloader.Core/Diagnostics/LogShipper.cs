@@ -9,7 +9,8 @@ namespace GithubDownloader.Core.Diagnostics;
 /// <summary>
 /// Sends this run's log to Crashdesk: its lines to /logs every 30 seconds (searchable, live), and the whole file to
 /// /logfile when the process ends. A file that could not be uploaded then (process killed, offline, over the
-/// hourly limit) is uploaded at the next start. The computer name is never sent, and the home folder is
+/// hourly limit) is uploaded at the next start. When the logger starts a new file, the finished one is uploaded
+/// and sending continues with the new one. The computer name is never sent, and the home folder is
 /// replaced with "~".
 /// </summary>
 internal sealed partial class LogShipper : IDisposable
@@ -21,8 +22,8 @@ internal sealed partial class LogShipper : IDisposable
     private const int MaxPendingFiles = 20;
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
 
-    private readonly string _logFile;
-    private readonly DateOnly _logDate;
+    private string _logFile;
+    private DateOnly _logDate;
     private readonly string _installId;
     private readonly string _system;
     private readonly string _session = Guid.NewGuid().ToString("N");
@@ -30,12 +31,19 @@ internal sealed partial class LogShipper : IDisposable
     private readonly SemaphoreSlim _sending = new(1, 1);
     private readonly Timer _timer;
     private long _offset;
+    private bool _inHeader = true;
     private DateTimeOffset? _lastTime;
     private bool _stopped;
     private int _fileUploadStarted;
 
-    /// <summary>One marker per log file still to be uploaded as a whole; it holds the file's path.</summary>
-    private static string PendingFilesPath => Path.Join(CrashReporting.OutboxPath, "logfiles");
+    /// <summary>Markers of versions in which all apps shared one log folder; only read.</summary>
+    private static string PendingFilesRoot => Path.Join(CrashReporting.OutboxPath, "logfiles");
+
+    /// <summary>
+    /// One marker per log file still to be uploaded as a whole; it holds the file's path. Each app has its own
+    /// folder: file names repeat between apps, and one app must not upload the file another is still writing.
+    /// </summary>
+    private static string PendingFilesPath => Path.Join(PendingFilesRoot, Path.GetFileName(Path.TrimEndingDirectorySeparator(Logger.LogDir ?? "")));
 
     internal string Server { get; }
 
@@ -55,39 +63,56 @@ internal sealed partial class LogShipper : IDisposable
     }
 
     /// <summary>Only parses lines; sends nothing.</summary>
-    internal static LogShipper ForTests(DateOnly logDate) => new("https://localhost/v1/apps/test", "", logDate, "test", "test", startTimer: false);
+    internal static LogShipper ForTests(DateOnly logDate, string logFile = "") =>
+        new("https://localhost/v1/apps/test", logFile, logDate, "test", "test", startTimer: false);
+
+    internal IReadOnlyList<LogEntry> WaitingEntries => _waiting;
 
     /// <summary>Starts sending this process's log file, or returns null when there is none.</summary>
     internal static LogShipper? TryStart(string server, string installId, string system)
     {
-        string? logFile = FindOwnLogFile();
+        string? logFile = Logger.CurrentFilePath;
         if (logFile is null)
         {
             _ = Logger.LogW("Logs are not sent: the log file was not found");
             return null;
         }
-        string name = Path.GetFileNameWithoutExtension(logFile);
-        DateOnly date = name.Length >= 10 && DateOnly.TryParseExact(name[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly parsed)
-            ? parsed
-            : DateOnly.FromDateTime(DateTime.Now);
         _ = Logger.LogI("Logs are sent to Crashdesk");
-        LogShipper shipper = new(server, logFile, date, installId, system);
+        LogShipper shipper = new(server, logFile, DateOf(logFile), installId, system);
         shipper.MarkPending();
         _ = Task.Run(shipper.UploadEarlierFilesAsync);
         return shipper;
     }
 
-    /// <summary>
-    /// LoggerLib does not expose its file: this process's is the newest one of today, created when the logger
-    /// started, before this runs.
-    /// </summary>
-    private static string? FindOwnLogFile()
+    private static DateOnly DateOf(string logFile)
     {
-        if (!Logger.HasFileBeenCreated || string.IsNullOrEmpty(Logger.LogDir) || !Directory.Exists(Logger.LogDir)) return null;
-        string today = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        return new DirectoryInfo(Logger.LogDir).GetFiles($"{today}*.log")
-            .OrderByDescending(file => file.CreationTimeUtc)
-            .FirstOrDefault()?.FullName;
+        string name = Path.GetFileNameWithoutExtension(logFile);
+        return name.Length >= 10 && DateOnly.TryParseExact(name[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly date)
+            ? date
+            : DateOnly.FromDateTime(DateTime.Now);
+    }
+
+    /// <summary>Reads the lines added since the last time, also across a change to a new log file.</summary>
+    internal void Collect(string? currentFile)
+    {
+        if (currentFile is null || currentFile == _logFile)
+        {
+            ReadNewLines();
+            return;
+        }
+
+        // The logger no longer writes to the old file, so this reads the rest of it.
+        string finished = _logFile;
+        try { ReadNewLines(); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+        _logFile = currentFile;
+        _logDate = DateOf(currentFile);
+        _lastTime = null;
+        _offset = 0;
+        _inHeader = true;
+        MarkPending();
+        _ = Task.Run(() => UploadFileAsync(finished));
+        ReadNewLines();
     }
 
     /// <summary>At the end of the process: sends the waiting lines and the whole file, for at most the given time.</summary>
@@ -97,7 +122,8 @@ internal sealed partial class LogShipper : IDisposable
         {
             Task lines = SendAsync();
             // Once per run: a crash and the following exit must not upload the file twice.
-            Task file = Interlocked.Exchange(ref _fileUploadStarted, 1) == 0 ? UploadFileAsync(_logFile) : Task.CompletedTask;
+            Task file = Interlocked.Exchange(ref _fileUploadStarted, 1) == 0
+                ? UploadFileAsync(Logger.CurrentFilePath ?? _logFile) : Task.CompletedTask;
             Task.WhenAll(lines, file).Wait(timeout);
         }
         catch (AggregateException) { }
@@ -108,7 +134,7 @@ internal sealed partial class LogShipper : IDisposable
     {
         try
         {
-            if (Directory.Exists(PendingFilesPath)) Directory.Delete(PendingFilesPath, recursive: true);
+            if (Directory.Exists(PendingFilesRoot)) Directory.Delete(PendingFilesRoot, recursive: true);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
     }
@@ -135,8 +161,9 @@ internal sealed partial class LogShipper : IDisposable
     {
         try
         {
-            if (!Directory.Exists(PendingFilesPath)) return;
-            foreach (FileInfo marker in new DirectoryInfo(PendingFilesPath).GetFiles("*.pending").OrderBy(file => file.LastWriteTimeUtc))
+            IEnumerable<FileInfo> markers = new[] { PendingFilesRoot, PendingFilesPath }.Distinct().Where(Directory.Exists)
+                .SelectMany(path => new DirectoryInfo(path).GetFiles("*.pending")).OrderBy(file => file.LastWriteTimeUtc);
+            foreach (FileInfo marker in markers.ToList())
             {
                 string logFile = (await File.ReadAllTextAsync(marker.FullName).ConfigureAwait(false)).Trim();
                 if (logFile == _logFile) continue;
@@ -146,6 +173,7 @@ internal sealed partial class LogShipper : IDisposable
                     continue;
                 }
                 if (!await UploadFileAsync(logFile).ConfigureAwait(false)) return;
+                marker.Delete();
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -211,7 +239,7 @@ internal sealed partial class LogShipper : IDisposable
         if (_stopped || !await _sending.WaitAsync(0).ConfigureAwait(false)) return;
         try
         {
-            ReadNewLines();
+            Collect(Logger.CurrentFilePath);
             while (_waiting.Count > 0 && !_stopped)
             {
                 int count = BatchSize();
@@ -263,13 +291,17 @@ internal sealed partial class LogShipper : IDisposable
         foreach (string line in Encoding.UTF8.GetString(buffer, 0, end).Split('\n'))
         {
             LogEntry? entry = Parse(line);
-            if (entry is not null) _waiting.Add(entry);
-            else if (_waiting.Count > 0 && line.Length > 0)
+            if (entry is not null)
+            {
+                _inHeader = false;
+                _waiting.Add(entry);
+            }
+            else if (!_inHeader && _waiting.Count > 0 && line.Length > 0)
             {
                 LogEntry last = _waiting[^1];
                 _waiting[^1] = last with { Message = last.Message + "\n" + (CrashReporting.Scrub(line) ?? "") };
             }
-            // Lines before the first entry are the file header, which names the computer: never sent.
+            // Lines before a file's first entry are its header, which names the computer: never sent.
         }
         if (_waiting.Count > MaxWaitingEntries) _waiting.RemoveRange(0, _waiting.Count - MaxWaitingEntries);
     }

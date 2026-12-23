@@ -55,7 +55,7 @@ public partial class LocalAppsView : UserControl
         if (sender is not Button { DataContext: LocalApp app }) return;
         App application = (App)Application.Current!;
         if (application.DownloadStatusViewModel.IsUpdating) { application.DownloadStatusViewModel.Show(); return; }
-        await application.DownloadStatusViewModel.RunAsync(() => new LocalAppManager().ReinstallAsync(app,
+        await application.DownloadStatusViewModel.RunAsync(() => new LocalAppManager(App.Installation).ReinstallAsync(app,
             application.DownloadStatusViewModel.LogStatus, application.DownloadStatusViewModel.LogProgress,
             (directory, candidates) => ArchiveExecutablePicker.SelectAsync(this, directory, candidates), operationProgress: application.DownloadStatusViewModel.ReportProgress), "Reinstall local app");
         Refresh();
@@ -93,7 +93,7 @@ public partial class LocalAppsView : UserControl
                 destination = folders[0].TryGetLocalPath() ?? throw new IOException("Choose a folder on this computer.");
             }
             if (application.DownloadStatusViewModel.IsUpdating) return;
-            await application.DownloadStatusViewModel.RunAsync(() => new LocalAppManager().InstallNewArchiveVersionAsync(app, path,
+            await application.DownloadStatusViewModel.RunAsync(() => new LocalAppManager(App.Installation).InstallNewArchiveVersionAsync(app, path,
                 application.DownloadStatusViewModel.LogStatus, application.DownloadStatusViewModel.LogProgress,
                 (directory, candidates) => ArchiveExecutablePicker.SelectAsync(this, directory, candidates), destination, operationProgress: application.DownloadStatusViewModel.ReportProgress), "Install new archive version");
             Refresh();
@@ -113,7 +113,7 @@ public partial class LocalAppsView : UserControl
         UninstallRepoDialog dialog = new(app);
         string? package = await dialog.ShowDialog<string?>(owner);
         if (package is null) return;
-        await application.DownloadStatusViewModel.RunAsync(() => new LocalAppManager().UninstallAsync(app,
+        await application.DownloadStatusViewModel.RunAsync(() => new LocalAppManager(App.Installation).UninstallAsync(app,
             application.DownloadStatusViewModel.LogStatus, application.DownloadStatusViewModel.LogProgress, package), "Uninstall local app");
         Refresh();
     }
@@ -127,7 +127,7 @@ public partial class LocalAppsView : UserControl
         LocalInstallerVersion? version = await dialog.ShowDialog<LocalInstallerVersion?>(owner);
         if (version is null) return;
         if (application.DownloadStatusViewModel.IsUpdating) { application.DownloadStatusViewModel.Show(); return; }
-        await application.DownloadStatusViewModel.RunAsync(() => new LocalAppManager().InstallVersionAsync(app, version,
+        await application.DownloadStatusViewModel.RunAsync(() => new LocalAppManager(App.Installation).InstallVersionAsync(app, version,
             application.DownloadStatusViewModel.LogStatus, application.DownloadStatusViewModel.LogProgress,
             (directory, candidates) => ArchiveExecutablePicker.SelectAsync(this, directory, candidates), operationProgress: application.DownloadStatusViewModel.ReportProgress), "Install saved version");
         Refresh();

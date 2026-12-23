@@ -1,3 +1,4 @@
+using GithubDownloader.Core.Installation;
 using System.Collections.ObjectModel;
 using System.Text.Json;
 using Avalonia;
@@ -219,7 +220,7 @@ public sealed class RepositoryDragTests
                 if (!message.StartsWith("Downloading owner/", StringComparison.Ordinal)) return;
                 downloads.Add(message);
                 if (message == $"Downloading {first.Name}") repos.Move(0, 1);
-            }, _ => { });
+            }, _ => { }, InstallationContext.Terminal);
 
             // These fixtures have no asset URLs; failure must come from missing assets,
             // rather than a collection mutation stopping the remaining repositories.
