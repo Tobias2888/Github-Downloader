@@ -219,11 +219,16 @@ public sealed class JobQueue : IAsyncDisposable
         {
             Job? job = _jobs.FirstOrDefault(other => other.Id == id);
             if (job?.Prompt is null || job.Prompt.Id != promptId || job.Request.ClientId is null || job.Request.ClientId != clientId) return false;
-            if (answer is not null && !job.Prompt.Choices.Contains(answer)) return false;
+            if (answer is not null && !job.Prompt.Choices.Contains(answer) && !IsFileInside(job.Prompt, answer)) return false;
             waiting = job.Answer;
         }
         return waiting?.TrySetResult(answer) == true;
     }
+
+    // The desktop app lets the user browse the extracted files, because the program may not look like one.
+    private static bool IsFileInside(JobPrompt prompt, string path) => prompt.Kind == "executable" && Path.IsPathFullyQualified(path)
+        && Path.GetFullPath(path).StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(prompt.Text)) + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+        && File.Exists(path);
 
     /// <summary>Shows which repository the running job works on.</summary>
     public void SetCurrentItem(string name)
@@ -374,6 +379,18 @@ public sealed class JobQueue : IAsyncDisposable
         job.Error = error;
         job.Run = null;
         job.Complete();
+    }
+
+    /// <summary>Accepts no new jobs and drops the waiting ones; the running one goes on.</summary>
+    public void StopAccepting()
+    {
+        Job[] waiting;
+        lock (_lock)
+        {
+            _stopping = true;
+            waiting = _jobs.Where(job => job.State == JobState.Queued).ToArray();
+        }
+        foreach (Job job in waiting) Cancel(job.Id, "daemon stop");
     }
 
     /// <summary>Accepts no new jobs, drops the waiting ones and cancels the running one, then waits for its end.</summary>

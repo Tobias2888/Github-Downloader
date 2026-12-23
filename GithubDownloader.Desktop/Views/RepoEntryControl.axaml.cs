@@ -1,6 +1,5 @@
 using System;
 using System.ComponentModel;
-using GithubDownloader.Core.Configuration;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -10,7 +9,6 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using GithubDownloader.Desktop.Enums;
 using GithubDownloader.Desktop.ViewModels;
-using GithubDownloader.Core;
 using GithubDownloader.Core.Models;
 using GithubDownloader.Desktop.Services;
 using LoggerLib;
@@ -21,7 +19,6 @@ public partial class RepoEntryControl : UserControl
 {
     private readonly MainViewModel _mainViewModel;
     private readonly RepoDetailsViewModel _repoDetailsViewModel;
-    private readonly DownloadStatusViewModel _downloadStatusViewModel;
     private Repo? _boundRepo;
 
     public RepoEntryControl()
@@ -30,7 +27,6 @@ public partial class RepoEntryControl : UserControl
         this.FindControl<Border>("DragHandle")!.Cursor = SystemDragCursors.OpenHand;
         _mainViewModel = ((App)Application.Current!).MainViewModel;
         _repoDetailsViewModel = ((App)Application.Current!).RepoDetailsViewModel;
-        _downloadStatusViewModel = ((App)Application.Current!).DownloadStatusViewModel;
         DataContextChanged += (_, _) => BindRepo(DataContext as Repo);
         BindRepo(DataContext as Repo);
     }
@@ -51,9 +47,6 @@ public partial class RepoEntryControl : UserControl
         if (DataContext is not Repo repo) return;
 
         await ((App)Application.Current!).UpdateRepoAsync(repo);
-
-        CheckForGlobalUpdates();
-        FileManager.SaveRepos();
     }
 
     private void BtnMore_OnClick(object? sender, RoutedEventArgs e)
@@ -114,15 +107,10 @@ public partial class RepoEntryControl : UserControl
         else window.Show();
     }
 
-    private void BtnRemove_OnClick(object? sender, RoutedEventArgs e)
+    private async void BtnRemove_OnClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not Repo repo) return;
-        
-        _ = Logger.LogI("Removing repository from tracking");
-        UpdateManager.Repos.Remove(repo);
-        _ = Logger.LogI("Repository removed from tracking");
-        FileManager.SaveRepos();
+        App application = (App)Application.Current!;
+        await application.TryAsync(() => application.Session.Client.RemoveRepositoryAsync(repo.Url));
     }
-
-    private static void CheckForGlobalUpdates() => ((App)Application.Current!).UpdateIcon();
 }

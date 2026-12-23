@@ -48,6 +48,13 @@ public partial class DownloadStatus : Window
         _viewModel?.Cancel();
     }
 
+    private void BtnCancelWaiting_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: ViewModels.WaitingJob job }) _viewModel?.Cancel(job.Id);
+    }
+
+    private void BtnOpenLog_OnClick(object? sender, RoutedEventArgs e) => _viewModel?.OpenLog();
+
     private void BtnClose_OnClick(object? sender, RoutedEventArgs e)
     {
         Close();

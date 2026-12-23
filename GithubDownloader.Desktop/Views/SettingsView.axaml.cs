@@ -5,7 +5,6 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using GithubDownloader.Desktop.Enums;
 using GithubDownloader.Desktop.ViewModels;
-using GithubDownloader.Core;
 
 namespace GithubDownloader.Desktop.Views;
 
@@ -17,7 +16,10 @@ public partial class SettingsView : UserControl
     {
         InitializeComponent();
         _mainViewModel = ((App)Application.Current!).MainViewModel;
-        DataContext = new SettingsViewModel();
+        SettingsViewModel model = new();
+        DataContext = model;
+        AttachedToVisualTree += (_, _) => model.Attach();
+        DetachedFromVisualTree += (_, _) => model.Detach();
     }
 
     private void ImgBack_OnPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -27,9 +29,7 @@ public partial class SettingsView : UserControl
 
     private void ReinstallAll_OnClick(object? sender, RoutedEventArgs e)
     {
-        if (((App)Application.Current!).DownloadStatusViewModel.IsUpdating) return;
-
-        int count = UpdateManager.Repos.Count;
+        int count = ((App)Application.Current!).Session.Repos.Count;
         ReinstallQuestion.Text = count == 0 ? "No repositories to reinstall."
             : $"Re-download and reinstall all {count} repositories?";
         ConfirmReinstall.IsEnabled = count > 0;
@@ -41,6 +41,14 @@ public partial class SettingsView : UserControl
 
     private void SaveCrashReportsServer_OnClick(object? sender, RoutedEventArgs e) =>
         ((SettingsViewModel)DataContext!).SaveCrashReportsServer();
+
+    private void SaveWebPort_OnClick(object? sender, RoutedEventArgs e) => ((SettingsViewModel)DataContext!).SaveWebPort();
+
+    private void ConfirmNetworkAccess_OnClick(object? sender, RoutedEventArgs e) => ((SettingsViewModel)DataContext!).ConfirmNetworkAccess();
+
+    private void CancelNetworkAccess_OnClick(object? sender, RoutedEventArgs e) => ((SettingsViewModel)DataContext!).CancelNetworkAccess();
+
+    private void ShowLog_OnClick(object? sender, RoutedEventArgs e) => ((App)Application.Current!).ShowDaemonLog(null);
 
     private void SaveLocalInstallerRetention_OnClick(object? sender, RoutedEventArgs e) =>
         ((SettingsViewModel)DataContext!).SaveLocalInstallerRetention();

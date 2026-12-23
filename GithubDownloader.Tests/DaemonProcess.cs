@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json;
+using GithubDownloader.Core.Configuration;
 using GithubDownloader.Core.Contracts;
 using GithubDownloader.Core.Daemon;
 using GithubDownloader.Core.Models;
@@ -122,6 +123,11 @@ internal sealed class DaemonProcess : IAsyncDisposable
         if (clientId is not null) client.DefaultRequestHeaders.Add(DaemonEndpoint.ClientIdHeader, clientId);
         return client;
     }
+
+    /// <summary>What the daemon saved.</summary>
+    public SharedSettings ReadSettings() => JsonSerializer.Deserialize<SharedSettings>(File.ReadAllText(Path.Combine(Data, "settings.json")))!;
+
+    public Repo[] ReadRepositories() => JsonSerializer.Deserialize<Repo[]>(File.ReadAllText(Path.Combine(Data, "repos.json")))!;
 
     public string LogText() => string.Join('\n', Directory.Exists(Path.Combine(Data, "logs", "daemon"))
         ? Directory.GetFiles(Path.Combine(Data, "logs", "daemon")).Select(File.ReadAllText) : []);

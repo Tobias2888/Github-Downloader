@@ -69,5 +69,22 @@
         </Style>
     </Window.Styles>
     
-    <ContentControl Content="{Binding CurrentPage}" />
+    <DockPanel Background="#222226">
+        <Border Name="ConnectionProblem" DockPanel.Dock="Top" Background="#5A3A1E" Padding="12,6"
+                IsVisible="{Binding ConnectionProblem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="{Binding ConnectionProblem}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Name="OpenWebUi" Content="Open web UI" IsVisible="{Binding IsServerMode}"
+                        ToolTip.Tip="Opens http://localhost:2008. If you set another port, open that one." Click="OpenWebUi_OnClick"/>
+            </Grid>
+        </Border>
+        <Border Name="Notice" DockPanel.Dock="Top" Background="#6B2E2E" Padding="12,6"
+                IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Content="Close" Click="CloseNotice_OnClick"/>
+            </Grid>
+        </Border>
+        <ContentControl Content="{Binding CurrentPage}" />
+    </DockPanel>
 </Window>

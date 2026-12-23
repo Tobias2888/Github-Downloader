@@ -1,0 +1,38 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="clr-namespace:GithubDownloader.Desktop.Views"
+        x:Class="GithubDownloader.Desktop.Views.DaemonLogsWindow"
+        Title="GitHub Downloader Log" Width="900" Height="560" MinWidth="480" MinHeight="300"
+        RequestedThemeVariant="Dark" Background="#222226" WindowStartupLocation="CenterOwner">
+    <Grid RowDefinitions="Auto,*,Auto" Margin="16">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+            <TextBlock Text="Show" VerticalAlignment="Center"/>
+            <ComboBox Name="LevelSelector" SelectedIndex="0" MinWidth="200" SelectionChanged="Level_OnSelectionChanged">
+                <ComboBoxItem Content="Everything"/>
+                <ComboBoxItem Content="Warnings and errors"/>
+                <ComboBoxItem Content="Errors"/>
+            </ComboBox>
+            <TextBlock Text="Job" VerticalAlignment="Center" Margin="10,0,0,0"/>
+            <TextBox Name="JobId" Width="150" PlaceholderText="All jobs" TextChanged="Job_OnTextChanged"/>
+        </StackPanel>
+        <Border Grid.Row="1" Margin="0,12" Background="#151518" BorderBrush="#3A3A3A" BorderThickness="1" CornerRadius="8" Padding="4">
+            <ListBox Name="Entries" Background="Transparent" ScrollViewer.ScrollChanged="Entries_OnScrollChanged">
+                <ListBox.Styles>
+                    <Style Selector="ListBoxItem">
+                        <Setter Property="Padding" Value="6,1"/>
+                    </Style>
+                </ListBox.Styles>
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="views:LogLine">
+                        <TextBlock Text="{Binding Text}" Foreground="{Binding Color}" FontSize="11" TextWrapping="Wrap"
+                                   FontFamily="Cascadia Code, Consolas, monospace"/>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Border>
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
+            <TextBlock Name="LogStatus" Foreground="#AAA" VerticalAlignment="Center"/>
+            <Button Grid.Column="1" Content="Close" Padding="20,4" Click="Close_OnClick"/>
+        </Grid>
+    </Grid>
+</Window>

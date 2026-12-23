@@ -113,6 +113,28 @@ public static class CrashReporting
         Apply();
     }
 
+    /// <summary>Applies a choice that another program of this user saved.</summary>
+    public static void Reload()
+    {
+        DiagnosticsSettings settings = DiagnosticsSettings.Load();
+        lock (Gate)
+        {
+            if (_settings == settings) return;
+            _settings = settings;
+        }
+        _ = Logger.LogI("Crash reporting was changed by another program");
+        Apply();
+    }
+
+    /// <summary>The level's name in the daemon's API, or null if the user has not chosen.</summary>
+    public static string? LevelName(DiagnosticsLevel? level) => level switch
+    {
+        DiagnosticsLevel.Off => "off",
+        DiagnosticsLevel.Crashes => "crashes",
+        DiagnosticsLevel.CrashesAndLogs => "crashesAndLogs",
+        _ => null
+    };
+
     /// <summary>Saves only the level, keeping the server.</summary>
     public static void SetLevel(DiagnosticsLevel level) => Save(level, DiagnosticsSettings.Load().CustomServer);
 

@@ -1,4 +1,4 @@
-using GithubDownloader.Core.LocalApplications;
+using GithubDownloader.Core.Contracts;
 using GithubDownloader.Core.Installation.Archives;
 using System;
 using System.Diagnostics;
@@ -6,10 +6,10 @@ using System.IO;
 using System.Linq;
 using Avalonia.Platform.Storage;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
-using GithubDownloader.Core;
 using GithubDownloader.Core.Models;
 using GithubDownloader.Desktop.Services;
 
@@ -20,53 +20,46 @@ public partial class LocalAppsView : UserControl
     public event EventHandler<RoutedEventArgs>? InstallRequested;
     private bool _addingVersion;
 
-    public LocalAppsView() => InitializeComponent();
+    private readonly DaemonSession _session;
 
-    public void Refresh()
+    public LocalAppsView()
     {
-        try
+        InitializeComponent();
+        _session = ((App)Application.Current!).Session;
+        AttachedToVisualTree += (_, _) =>
         {
-            IReadOnlyList<LocalApp> apps = LocalApps.Store.Read();
-            AppsList.ItemsSource = apps;
-            ListStatus.Text = apps.Count == 0 ? "No local apps installed yet." : "";
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            AppsList.ItemsSource = Array.Empty<LocalApp>();
-            ListStatus.Text = "The local app list could not be read. Check file access.";
-        }
+            _session.LocalAppsChanged += Refresh;
+            Refresh();
+        };
+        DetachedFromVisualTree += (_, _) => _session.LocalAppsChanged -= Refresh;
     }
 
-    private void OnLoaded(object? sender, RoutedEventArgs e) => Refresh();
+    private void Refresh()
+    {
+        AppsList.ItemsSource = _session.LocalApps;
+        ListStatus.Text = _session.LocalApps.Count == 0 ? "No local apps installed yet." : "";
+    }
+
+    private static Task RunJobAsync(StartJobRequest request) => ((App)Application.Current!).RunJobAsync(request);
+
     private void Install_OnClick(object? sender, RoutedEventArgs e) => InstallRequested?.Invoke(this, e);
 
     private async void Settings_OnClick(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: LocalApp app } || TopLevel.GetTopLevel(this) is not Window owner) return;
-        App application = (App)Application.Current!;
-        if (application.DownloadStatusViewModel.IsUpdating) { application.DownloadStatusViewModel.Show(); return; }
-        LocalAppSettingsDialog dialog = new(app);
-        await dialog.ShowDialog(owner);
-        Refresh();
+        await new LocalAppSettingsDialog(app).ShowDialog(owner);
     }
 
     private async void Reinstall_OnClick(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: LocalApp app }) return;
-        App application = (App)Application.Current!;
-        if (application.DownloadStatusViewModel.IsUpdating) { application.DownloadStatusViewModel.Show(); return; }
-        await application.DownloadStatusViewModel.RunAsync(() => new LocalAppManager(App.Installation).ReinstallAsync(app,
-            application.DownloadStatusViewModel.LogStatus, application.DownloadStatusViewModel.LogProgress,
-            (directory, candidates) => ArchiveExecutablePicker.SelectAsync(this, directory, candidates), operationProgress: application.DownloadStatusViewModel.ReportProgress), "Reinstall local app");
-        Refresh();
+        await RunJobAsync(new StartJobRequest(JobKinds.ReinstallLocal, LocalAppId: app.Id));
     }
 
     private async void AddVersion_OnClick(object? sender, RoutedEventArgs e)
     {
         if (_addingVersion || sender is not Button { DataContext: LocalApp app }
             || TopLevel.GetTopLevel(this) is not Window owner) return;
-        App application = (App)Application.Current!;
-        if (application.DownloadStatusViewModel.IsUpdating) { application.DownloadStatusViewModel.Show(); return; }
         _addingVersion = true;
         try
         {
@@ -92,11 +85,7 @@ public partial class LocalAppsView : UserControl
                 if (folders.Count == 0) return;
                 destination = folders[0].TryGetLocalPath() ?? throw new IOException("Choose a folder on this computer.");
             }
-            if (application.DownloadStatusViewModel.IsUpdating) return;
-            await application.DownloadStatusViewModel.RunAsync(() => new LocalAppManager(App.Installation).InstallNewArchiveVersionAsync(app, path,
-                application.DownloadStatusViewModel.LogStatus, application.DownloadStatusViewModel.LogProgress,
-                (directory, candidates) => ArchiveExecutablePicker.SelectAsync(this, directory, candidates), destination, operationProgress: application.DownloadStatusViewModel.ReportProgress), "Install new archive version");
-            Refresh();
+            await RunJobAsync(new StartJobRequest(JobKinds.AddLocalVersion, LocalAppId: app.Id, Path: path, ExtractionDirectory: destination));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -108,29 +97,19 @@ public partial class LocalAppsView : UserControl
     private async void Uninstall_OnClick(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: LocalApp app } || TopLevel.GetTopLevel(this) is not Window owner) return;
-        App application = (App)Application.Current!;
-        if (application.DownloadStatusViewModel.IsUpdating) { application.DownloadStatusViewModel.Show(); return; }
         UninstallRepoDialog dialog = new(app);
         string? package = await dialog.ShowDialog<string?>(owner);
         if (package is null) return;
-        await application.DownloadStatusViewModel.RunAsync(() => new LocalAppManager(App.Installation).UninstallAsync(app,
-            application.DownloadStatusViewModel.LogStatus, application.DownloadStatusViewModel.LogProgress, package), "Uninstall local app");
-        Refresh();
+        await RunJobAsync(new StartJobRequest(JobKinds.UninstallLocal, LocalAppId: app.Id, PackageName: package));
     }
 
     private async void InstallVersion_OnClick(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: LocalApp app } || TopLevel.GetTopLevel(this) is not Window owner) return;
-        App application = (App)Application.Current!;
-        if (application.DownloadStatusViewModel.IsUpdating) { application.DownloadStatusViewModel.Show(); return; }
         LocalInstallerVersionDialog dialog = new(app);
         LocalInstallerVersion? version = await dialog.ShowDialog<LocalInstallerVersion?>(owner);
         if (version is null) return;
-        if (application.DownloadStatusViewModel.IsUpdating) { application.DownloadStatusViewModel.Show(); return; }
-        await application.DownloadStatusViewModel.RunAsync(() => new LocalAppManager(App.Installation).InstallVersionAsync(app, version,
-            application.DownloadStatusViewModel.LogStatus, application.DownloadStatusViewModel.LogProgress,
-            (directory, candidates) => ArchiveExecutablePicker.SelectAsync(this, directory, candidates), operationProgress: application.DownloadStatusViewModel.ReportProgress), "Install saved version");
-        Refresh();
+        await RunJobAsync(new StartJobRequest(JobKinds.InstallLocalVersion, LocalAppId: app.Id, Path: version.Path));
     }
 
     private void SystemUninstaller_OnClick(object? sender, RoutedEventArgs e)
@@ -149,15 +128,12 @@ public partial class LocalAppsView : UserControl
     private async void Remove_OnClick(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: LocalApp app } || TopLevel.GetTopLevel(this) is not Window owner) return;
-        App application = (App)Application.Current!;
-        if (application.DownloadStatusViewModel.IsUpdating) { application.DownloadStatusViewModel.Show(); return; }
         UninstallRepoDialog dialog = new(app, removeOnly: true);
         if (await dialog.ShowDialog<string?>(owner) is null) return;
-        if (application.DownloadStatusViewModel.IsUpdating) { application.DownloadStatusViewModel.Show(); return; }
-        try { LocalApps.Store.Remove(app.Id); Refresh(); }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        try { await _session.Client.RemoveLocalAppAsync(app.Id); }
+        catch (Exception exception) when (DaemonSession.IsExpected(exception))
         {
-            ListStatus.Text = "The entry or saved installer could not be removed. Check file access.";
+            ListStatus.Text = $"The entry could not be removed: {exception.Message}";
         }
     }
 }

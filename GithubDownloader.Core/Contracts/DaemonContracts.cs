@@ -113,6 +113,7 @@ public static class EventNames
 /// <param name="Mode">user or server.</param>
 /// <param name="CrashReports">off, crashes or crashesAndLogs; null until the user has chosen.</param>
 /// <param name="KeyringLocked">The GitHub token cannot be read until the keyring is unlocked.</param>
+/// <param name="ClosingForUpdate">An installer waits to replace GitHub Downloader itself; every client must end.</param>
 public sealed record DaemonStatusResponse(
     string Version,
     string Mode,
@@ -120,7 +121,8 @@ public sealed record DaemonStatusResponse(
     DateTime StartedAt,
     WebAccessResponse Web,
     string? CrashReports,
-    bool KeyringLocked
+    bool KeyringLocked,
+    bool ClosingForUpdate = false
 );
 
 /// <param name="Available">Whether this installation can offer the web UI; Reason says why not.</param>

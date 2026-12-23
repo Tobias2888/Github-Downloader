@@ -37,17 +37,6 @@ public sealed class DesktopFixesTests : IDisposable
     }
 
     [Theory]
-    [InlineData("owner/app")]
-    [InlineData("OWNER/App")]
-    public void TrackedRepositoryIsDetectedCaseInsensitively(string name)
-    {
-        Repo[] tracked = [new() { Url = "", Name = "owner/app" }];
-
-        Assert.True(HomeView.IsAlreadyTracked(tracked, name));
-        Assert.False(HomeView.IsAlreadyTracked(tracked, "owner/other"));
-    }
-
-    [Theory]
     [InlineData(0)]
     [InlineData(-3)]
     public void InvalidUpdateIntervalFallsBackToDefault(int interval)

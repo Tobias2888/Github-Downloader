@@ -78,6 +78,7 @@ public static class Program
         // A package manager that is still running reads its package from the cache.
         bool installing = PendingInstallation.Exists;
         await FileManager.LoadRepos(clearCache: !installing);
+        WindowsSelfUpdate.Initialize(UpdateManager.Repos);
 
         string? socketPath = DaemonListeners.SocketPath(options);
         DaemonListeners.Prepare(socketPath);

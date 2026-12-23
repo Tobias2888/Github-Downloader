@@ -19,16 +19,23 @@ namespace GithubDownloader.Client;
 public sealed class DaemonClient : IDisposable
 {
     private readonly HttpClient _http;
+    private readonly Func<string?> _socketPath;
 
     /// <param name="name">The interface that sends the requests: desktop or cli.</param>
     /// <param name="socketPath">The daemon's socket, or null for the Windows pipe.</param>
-    public DaemonClient(string name, string? socketPath)
+    public DaemonClient(string name, string? socketPath) : this(name, () => socketPath) { }
+
+    /// <summary>Uses the socket of the current mode, also after the mode is switched while this program runs.</summary>
+    public DaemonClient(string name) : this(name, () => DefaultSocketPath) { }
+
+    private DaemonClient(string name, Func<string?> socketPath)
     {
+        _socketPath = socketPath;
         SocketsHttpHandler handler = new()
         {
             // The requests never leave this computer, so a configured proxy must not see them.
             UseProxy = false, UseCookies = false, AllowAutoRedirect = false,
-            ConnectCallback = (_, cancellation) => ConnectAsync(socketPath, cancellation)
+            ConnectCallback = (_, cancellation) => ConnectAsync(socketPath(), cancellation)
         };
         // Checking many repositories or importing takes as long as it takes; a daemon that is gone closes the connection.
         _http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/"), Timeout = Timeout.InfiniteTimeSpan };
@@ -38,6 +45,9 @@ public sealed class DaemonClient : IDisposable
     /// <summary>The socket this program should use, or null for the Windows pipe.</summary>
     public static string? DefaultSocketPath => OperatingSystem.IsWindows() ? null
         : ServerMode.IsEnabled ? DaemonEndpoint.ServerSocketPath : DaemonEndpoint.UserSocketPath;
+
+    /// <summary>No daemon can be running; found out without the exception that connecting would cause.</summary>
+    internal bool IsSocketMissing => _socketPath() is string path && !File.Exists(path);
 
     /// <summary>Lets this client answer the questions of the jobs it starts. Only useful while it reads events.</summary>
     public void EnableAnswers() => _http.DefaultRequestHeaders.Add(DaemonEndpoint.ClientIdHeader, Guid.NewGuid().ToString("N"));

@@ -1,10 +1,12 @@
+using System.Diagnostics;
+using GithubDownloader.Core;
 using GithubDownloader.Daemon.Hosting;
 using LoggerLib;
 
 namespace GithubDownloader.Daemon.Services;
 
 /// <summary>Decides when the daemon ends: on request, when nobody needs it, or to start its updated version.</summary>
-public sealed class DaemonLifetime(DaemonOptions options, JobQueue queue, EventHub events, WebAccess web, IHostApplicationLifetime host) : BackgroundService
+public sealed class DaemonLifetime(DaemonOptions options, JobQueue queue, EventHub events, DaemonState state, WebAccess web, IHostApplicationLifetime host) : BackgroundService
 {
     /// <summary>Tells the service manager to start the daemon again.</summary>
     public const int RestartExitCode = 75;
@@ -47,6 +49,11 @@ public sealed class DaemonLifetime(DaemonOptions options, JobQueue queue, EventH
         {
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
+                if (UpdateManager.SelfUpdate.ShutdownRequested)
+                {
+                    await StopForInstallerAsync(stoppingToken);
+                    return;
+                }
                 if (Environment.TickCount64 >= nextCheck)
                 {
                     nextCheck = Environment.TickCount64 + 30_000;
@@ -81,6 +88,22 @@ public sealed class DaemonLifetime(DaemonOptions options, JobQueue queue, EventH
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+    }
+
+    /// <summary>
+    /// The installer that replaces this program waits up to a minute for this process to end. The clients use the
+    /// same files, so they have to end first.
+    /// </summary>
+    private async Task StopForInstallerAsync(CancellationToken cancellation)
+    {
+        _ = Logger.LogI("The installer is waiting; asking all clients to close");
+        queue.StopAccepting();
+        state.NotifyChanged();
+        Stopwatch time = Stopwatch.StartNew();
+        while ((!queue.IsIdle || events.SubscriberCount > 0) && time.Elapsed < TimeSpan.FromSeconds(40)) await Task.Delay(200, cancellation);
+        // A closed connection is noticed slightly before its program has ended.
+        await Task.Delay(1000, cancellation);
+        host.StopApplication();
     }
 
     private static DateTime ProgramTime()

@@ -1,13 +1,11 @@
 using DesktopProgram = GithubDownloader.Desktop.Program;
 using GithubDownloader.Desktop;
-using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using GithubDownloader.Desktop.Services;
 using GithubDownloader.Desktop.Views;
-using GithubDownloader.Core;
 using GithubDownloader.Core.Models;
 using Xunit;
 
@@ -51,101 +49,54 @@ public sealed class DesktopStartupTests
     [InlineData(null)]
     [InlineData("--gui")]
     [InlineData("--hidden")]
-    public async Task WindowIsReadyWhileStartupGitHubRequestsArePending(string? argument)
+    public async Task WindowOpensWithTheRepositoriesOnceTheDaemonSentThem(string? argument)
     {
         await _application.Dispatch(async () =>
         {
             App app = Assert.IsAssignableFrom<App>(Application.Current);
-            ObservableCollection<Repo> originalRepositories = UpdateManager.Repos;
-            MainWindow? originalWindow = app.MainWindow;
-            app.MainWindow = null;
-            ObservableCollection<Repo> cachedRepositories =
-            [
-                new Repo { Name = "cached/repository", Url = "https://api.github.com/repos/cached/repository" }
-            ];
-            TaskCompletionSource localDataReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            TaskCompletionSource refreshStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            TaskCompletionSource refreshFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
             string[] args = argument is null ? [] : [argument];
             bool showWindow = DesktopProgram.ShouldShowWindow(args);
             using DesktopActivationService activation = new(NewInstanceName(), showWindow);
-            Task startup = app.InitializeRepositoriesAsync(activation,
-                async () =>
-                {
-                    await localDataReady.Task;
-                    UpdateManager.Repos = cachedRepositories;
-                },
-                () =>
-                {
-                    refreshStarted.SetResult();
-                    return refreshFinished.Task;
-                });
+            Task startup = app.InitializeAsync(activation, connected.Task);
+            Assert.Null(app.MainWindow);
+            app.Session.Repos.Add(new Repo { Name = "cached/repository", Url = "https://api.github.com/repos/cached/repository" });
+            connected.SetResult();
+            await startup.WaitAsync(TimeSpan.FromSeconds(1));
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.Equal(showWindow, app.MainWindow?.IsVisible ?? false);
 
-            try
-            {
-                Assert.Null(app.MainWindow);
-                Assert.False(refreshStarted.Task.IsCompleted);
-                localDataReady.SetResult();
-                await refreshStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-
-                Assert.False(startup.IsCompleted);
-                Assert.Equal(showWindow, app.MainWindow?.IsVisible ?? false);
-
-                // A --gui handoff must also open a hidden instance before its network refresh finishes.
-                Assert.True(await activation.ActivateAsync(TimeSpan.FromSeconds(5)));
-                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                Assert.True(app.MainWindow!.IsVisible);
-                Assert.NotNull(app.MainWindow.Icon);
-                app.MainWindow.UpdateLayout();
-                HomeView home = Assert.Single(app.MainWindow.GetVisualDescendants().OfType<HomeView>());
-                Assert.Same(cachedRepositories, home.FindControl<ItemsControl>("RepoList")!.ItemsSource);
-                Assert.False(startup.IsCompleted);
-            }
-            finally
-            {
-                localDataReady.TrySetResult();
-                refreshFinished.TrySetResult();
-                await startup.WaitAsync(TimeSpan.FromSeconds(5));
-                app.MainWindow?.Hide();
-                app.MainWindow = originalWindow;
-                UpdateManager.Repos = originalRepositories;
-            }
+            Assert.True(await activation.ActivateAsync(TimeSpan.FromSeconds(5)));
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.True(app.MainWindow!.IsVisible);
+            Assert.NotNull(app.MainWindow.Icon);
+            app.MainWindow.UpdateLayout();
+            HomeView home = Assert.Single(app.MainWindow.GetVisualDescendants().OfType<HomeView>());
+            Assert.Same(app.Session.Repos, home.FindControl<ItemsControl>("RepoList")!.ItemsSource);
+            app.MainWindow.Hide();
         }, CancellationToken.None);
     }
 
     [Fact]
-    public async Task FailedStartupRefreshKeepsTheWindowAvailable()
+    public async Task WindowOpensWithoutTheDaemonAndSaysWhatIsWrong()
     {
         await _application.Dispatch(async () =>
         {
             App app = Assert.IsAssignableFrom<App>(Application.Current);
-            ObservableCollection<Repo> originalRepositories = UpdateManager.Repos;
-            MainWindow? originalWindow = app.MainWindow;
-            app.MainWindow = null;
             using DesktopActivationService activation = new(NewInstanceName());
-            try
-            {
-                await app.InitializeRepositoriesAsync(activation,
-                    () =>
-                    {
-                        UpdateManager.Repos = [];
-                        return Task.CompletedTask;
-                    },
-                    () => Task.FromException(new HttpRequestException("GitHub unavailable")));
+            await app.InitializeAsync(activation, new TaskCompletionSource().Task).WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(app.MainWindow!.IsVisible);
 
-                Assert.True(app.MainWindow!.IsVisible);
-                app.MainWindow.Hide();
-                Assert.True(await activation.ActivateAsync(TimeSpan.FromSeconds(5)));
-                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                Assert.True(app.MainWindow.IsVisible);
-            }
-            finally
-            {
-                app.MainWindow?.Hide();
-                app.MainWindow = originalWindow;
-                UpdateManager.Repos = originalRepositories;
-            }
+            app.MainWindow.UpdateLayout();
+            Border banner = app.MainWindow.FindControl<Border>("ConnectionProblem")!;
+            Assert.False(banner.IsVisible);
+            app.MainViewModel.ConnectionProblem = "The service did not start.";
+            app.MainViewModel.IsServerMode = true;
+            Assert.True(banner.IsVisible);
+            Assert.True(app.MainWindow.FindControl<Button>("OpenWebUi")!.IsVisible);
+            app.MainViewModel.ConnectionProblem = null;
+            Assert.False(banner.IsVisible);
+            app.MainWindow.Hide();
         }, CancellationToken.None);
     }
 

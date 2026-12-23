@@ -26,13 +26,6 @@ public sealed class DaemonState
     public void NotifyChanged() => Changed?.Invoke();
 
     public DaemonStatusResponse GetStatus() => new(AppInfo.Version, _options.ModeName, Environment.ProcessId, _startedAt,
-        _web.ToResponse(), LevelName(CrashReporting.Settings.Level), BackgroundKeyringAccessTokenStore.IsLocked);
-
-    public static string? LevelName(DiagnosticsLevel? level) => level switch
-    {
-        DiagnosticsLevel.Off => "off",
-        DiagnosticsLevel.Crashes => "crashes",
-        DiagnosticsLevel.CrashesAndLogs => "crashesAndLogs",
-        _ => null
-    };
+        _web.ToResponse(), CrashReporting.LevelName(CrashReporting.Settings.Level),
+        BackgroundKeyringAccessTokenStore.IsLocked, UpdateManager.SelfUpdate.ShutdownRequested);
 }

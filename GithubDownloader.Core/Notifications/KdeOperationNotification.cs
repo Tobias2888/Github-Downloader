@@ -113,36 +113,6 @@ public sealed class KdeOperationNotification
         }
     }
 
-    public static async Task<bool> RunAsync(string title,
-        Func<Action<string>, Action<OperationProgress>, CancellationToken, Task<bool>> operation,
-        Action<string> output, bool cancellable = true)
-    {
-        using CancellationTokenSource cancellation = new CancellationTokenSource();
-        KdeOperationNotification? notification = Start(title, cancellable ? cancellation.Cancel : null);
-        bool success = false;
-        bool cancelled = false;
-        string? failure = null;
-        void Status(string message) { output(message); notification?.ReportStatus(message); }
-        void Progress(OperationProgress progress) { output(progress.DisplayText); notification?.ReportProgress(progress); }
-        try
-        {
-            success = await operation(Status, Progress, cancellation.Token);
-            cancellation.Token.ThrowIfCancellationRequested();
-            return success;
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-        {
-            cancelled = true;
-            output("Downloads cancelled.");
-            return false;
-        }
-        catch (Exception exception) { failure = exception.Message; throw; }
-        finally
-        {
-            if (notification is not null) await notification.FinishAsync(success, cancelled, failure);
-        }
-    }
-
     internal sealed record Snapshot(string Description, ulong Processed, ulong? Total, ulong Speed,
         double? Percent = null, string? Title = null);
 

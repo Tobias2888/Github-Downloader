@@ -18,7 +18,7 @@ using GithubDownloader.Core.Models;
 using GithubDownloader.Desktop.Enums;
 using GithubDownloader.Desktop.ViewModels;
 using GithubDownloader.Desktop.Services;
-using SecretsLib;
+using GithubDownloader.Core.Contracts;
 using LoggerLib;
 
 namespace GithubDownloader.Desktop.Views;
@@ -29,7 +29,6 @@ public partial class HomeView : UserControl
 
     private async void InstallLocal_OnClick(object? sender, RoutedEventArgs e)
     {
-        if (_downloadStatusViewModel.IsUpdating) { _downloadStatusViewModel.Show(); return; }
         if (_installingLocalFiles || TopLevel.GetTopLevel(this) is not TopLevel topLevel) return;
         string[] paths;
         _installingLocalFiles = true;
@@ -71,8 +70,7 @@ public partial class HomeView : UserControl
     private void LocalFiles_OnDragOver(object? sender, DragEventArgs e)
     {
         if (!e.DataTransfer.Contains(DataFormat.File)) return;
-        bool accepted = !_installingLocalFiles && !_downloadStatusViewModel.IsUpdating
-            && (e.DragEffects & DragDropEffects.Copy) != 0
+        bool accepted = !_installingLocalFiles && (e.DragEffects & DragDropEffects.Copy) != 0
             && TryGetLocalInstallPaths(e.DataTransfer, out _);
         e.DragEffects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
         LocalFileDropOverlay.IsVisible = accepted;
@@ -89,8 +87,7 @@ public partial class HomeView : UserControl
         LocalFileDropOverlay.IsVisible = false;
         if (!e.DataTransfer.Contains(DataFormat.File)) return;
         string[] paths = [];
-        bool accepted = !_installingLocalFiles && !_downloadStatusViewModel.IsUpdating
-            && (e.DragEffects & DragDropEffects.Copy) != 0
+        bool accepted = !_installingLocalFiles && (e.DragEffects & DragDropEffects.Copy) != 0
             && TryGetLocalInstallPaths(e.DataTransfer, out paths);
         e.DragEffects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
@@ -118,7 +115,7 @@ public partial class HomeView : UserControl
 
     internal async Task InstallLocalFilesAsync(IReadOnlyList<string> paths)
     {
-        if (_installingLocalFiles || _downloadStatusViewModel.IsUpdating || paths.Count == 0) return;
+        if (_installingLocalFiles || paths.Count == 0) return;
         TopLevel? topLevel = TopLevel.GetTopLevel(this);
         if (topLevel is null) return;
         _installingLocalFiles = true;
@@ -143,21 +140,10 @@ public partial class HomeView : UserControl
                 installations.Add((path, destination));
             }
 
-            // Recheck after any folder selection, since another operation may have started while the dialog was open.
-            if (_downloadStatusViewModel.IsUpdating) return;
-            await _downloadStatusViewModel.RunAsync(async () =>
-            {
-                bool allInstalled = true;
-                foreach ((string path, string? destination) in installations)
-                {
-                    bool succeeded = await LocalFileInstaller.InstallAsync(path,
-                        _downloadStatusViewModel.LogStatus, _downloadStatusViewModel.LogProgress, App.Installation, destination,
-                        (directory, candidates) => ArchiveExecutablePicker.SelectAsync(this, directory, candidates), operationProgress: _downloadStatusViewModel.ReportProgress);
-                    allInstalled &= succeeded;
-                }
-                return allInstalled;
-            }, paths.Count == 1 ? "Install local file" : "Install local files");
-            LocalAppsPanel.Refresh();
+            // One job each, all requested at once, so that nothing else gets in between.
+            App application = (App)Application.Current!;
+            await Task.WhenAll(installations.Select(installation => application.RunJobAsync(
+                new StartJobRequest(JobKinds.InstallLocal, Path: installation.Path, ExtractionDirectory: installation.Destination))));
             AppTabs.SelectedIndex = 1;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -177,7 +163,6 @@ public partial class HomeView : UserControl
         RepoScroll.IsVisible = !localApps;
         RepositoryActions.IsVisible = !localApps;
         LocalAppsPanel.IsVisible = localApps;
-        if (localApps) LocalAppsPanel.Refresh();
     }
 
     private void History_OnClick(object? sender, RoutedEventArgs e)
@@ -188,6 +173,7 @@ public partial class HomeView : UserControl
     private readonly MainViewModel _mainViewModel;
     private readonly HomeViewModel _homeViewModel;
     private readonly DownloadStatusViewModel _downloadStatusViewModel;
+    private readonly DaemonSession _session;
     private readonly RepositoryReorderController _repoReordering;
     
     public HomeView()
@@ -196,7 +182,14 @@ public partial class HomeView : UserControl
         _mainViewModel = ((App)Application.Current!).MainViewModel;
         _homeViewModel = ((App)Application.Current!).HomeViewModel;
         _downloadStatusViewModel = ((App)Application.Current!).DownloadStatusViewModel;
+        _session = ((App)Application.Current!).Session;
         DataContext = _homeViewModel;
+        AttachedToVisualTree += (_, _) =>
+        {
+            _session.StatusChanged += UpdateKeyringNotice;
+            UpdateKeyringNotice();
+        };
+        DetachedFromVisualTree += (_, _) => _session.StatusChanged -= UpdateKeyringNotice;
         _repoReordering = new(this, RepoList, RepoScroll, RepoDragOverlay);
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragEnterEvent, LocalFiles_OnDragOver, RoutingStrategies.Bubble, handledEventsToo: true);
@@ -207,6 +200,8 @@ public partial class HomeView : UserControl
     }
 
     internal void BeginRepoDrag(RepoEntryControl row, PointerPressedEventArgs e) => _repoReordering.Begin(row, e);
+
+    private void UpdateKeyringNotice() => KeyringNotice.IsVisible = _session.Status?.KeyringLocked == true;
 
     private int _toastVersion;
 
@@ -226,90 +221,35 @@ public partial class HomeView : UserControl
     {
         PgbDownloading.DataContext = _downloadStatusViewModel;
         PgbDownloading.Bind(IsVisibleProperty, new Binding(nameof(_downloadStatusViewModel.IsUpdating)));
-        
-        CheckForGlobalUpdates();
     }
 
     private async void BtnAddRepo_OnClick(object? sender, RoutedEventArgs e)
     {
-        // The release check below would be skipped while another operation runs, saving the repo without release info.
-        if (_downloadStatusViewModel.IsUpdating)
+        BtnAddRepo.IsEnabled = false;
+        try
         {
-            _downloadStatusViewModel.Show();
-            await ShowToastAsync("Wait for the current operation to finish, then add the repository.");
+            // The daemon applies the default asset rule and download folder and looks for the newest release.
+            string url = TbxUrl.Text?.Trim() ?? "";
+            if (url.Length > 0) await _session.Client.AddRepositoryAsync(url);
+            else await _session.Client.AddRepositoryAsync(TbxOwner.Text?.Trim() ?? "", TbxRepo.Text?.Trim() ?? "");
+        }
+        catch (Exception exception) when (DaemonSession.IsExpected(exception))
+        {
+            await ShowToastAsync(exception.Message);
             return;
         }
-
-        Repo? repo;
-        if (!string.IsNullOrEmpty(TbxUrl.Text))
-        {
-            repo = await UpdateManager.AddRepo(TbxUrl.Text);
-        }
-        else
-        {
-            repo = await UpdateManager.AddRepo(TbxOwner.Text ?? "", TbxRepo.Text ?? "");
-        }
-
-        if (repo == null)
-        {
-            await ShowToastAsync("Failed to fetch repo");
-            return;
-        }
-
-        if (IsAlreadyTracked(UpdateManager.Repos, repo.Name))
-        {
-            await ShowToastAsync($"{repo.Name} is already tracked.");
-            return;
-        }
-
-        if (_downloadStatusViewModel.IsUpdating)
-        {
-            _downloadStatusViewModel.Show();
-            await ShowToastAsync("Wait for the current operation to finish, then add the repository.");
-            return;
-        }
-        
-        repo.AssetRule = _mainViewModel.AppSettings.Shared.DefaultAssetRule;
-        repo.DownloadPath = _mainViewModel.AppSettings.Shared.GlobalDownloadPath;
-
-        await _downloadStatusViewModel.RunAsync(() =>
-            UpdateManager.SearchForUpdates(repo, _downloadStatusViewModel.LogStatus), showNotification: false);
-        
-        UpdateManager.Repos.Add(repo);
-        FileManager.SaveRepos();
-        await ((App)Application.Current!).Notifications.NotifyUpdatesAvailableAsync(UpdateManager.Repos);
+        finally { BtnAddRepo.IsEnabled = true; }
 
         TbxUrl.Text = "";
         TbxOwner.Text = "";
         TbxRepo.Text = "";
     }
 
-    private async void BtnSearchForUpdates_OnClick(object? sender, RoutedEventArgs e)
-    {
-        await _downloadStatusViewModel.RunAsync(() =>
-            UpdateManager.SearchForUpdates(UpdateManager.Repos, _downloadStatusViewModel.LogStatus), showNotification: false);
+    private async void BtnSearchForUpdates_OnClick(object? sender, RoutedEventArgs e) =>
+        await ((App)Application.Current!).RunJobAsync(new StartJobRequest(JobKinds.Search), showNotification: false);
 
-        CheckForGlobalUpdates();
-        FileManager.SaveRepos();
-        await ((App)Application.Current!).Notifications.NotifyUpdatesAvailableAsync(UpdateManager.Repos);
-    }
-    
-    public async void BtnUpdateAll_OnClick(object? sender, RoutedEventArgs e)
-    {
-        await ((App)Application.Current!).RunDownloadsAsync(cancellationToken => UpdateManager.UpdateReposAsync(UpdateManager.Repos,
-            _downloadStatusViewModel.LogStatus, _downloadStatusViewModel.LogProgress, App.Installation,
-            operationProgress: _downloadStatusViewModel.ReportProgress, cancellationToken: cancellationToken,
-            selectArchiveExecutable: ((App)Application.Current!).SelectRepositoryArchiveExecutableAsync),
-            UpdateManager.Repos.Where(repo => !repo.ExcludedFromDownloadAll && !repo.IsUpToDate));
-        
-        CheckForGlobalUpdates();
-        FileManager.SaveRepos();
-    }
-
-    internal static bool IsAlreadyTracked(IEnumerable<Repo> repositories, string name) =>
-        repositories.Any(existing => string.Equals(existing.Name, name, StringComparison.OrdinalIgnoreCase));
-
-    private static void CheckForGlobalUpdates() => ((App)Application.Current!).UpdateIcon();
+    public async void BtnUpdateAll_OnClick(object? sender, RoutedEventArgs e) =>
+        await ((App)Application.Current!).RunJobAsync(new StartJobRequest(JobKinds.Update));
 
     private async void BtnSetPat_OnClick(object? sender, RoutedEventArgs e)
     {
@@ -321,9 +261,12 @@ public partial class HomeView : UserControl
             return;
         }
 
-        _ = Logger.LogI("Saving personal access token");
-        SecretsManager.StoreSecret("pat", token);
-        _ = Logger.LogI("Personal access token saved");
+        try { await _session.Client.SetTokenAsync(token); }
+        catch (Exception exception) when (DaemonSession.IsExpected(exception))
+        {
+            await ShowToastAsync(exception.Message);
+            return;
+        }
         TbxPat.Text = "";
         await ShowToastAsync("Personal access token saved successfully!");
     }
@@ -334,12 +277,33 @@ public partial class HomeView : UserControl
         _downloadStatusViewModel.Show();
     }
 
-    private void BtnRemovePat_OnClick(object? sender, RoutedEventArgs e)
+    private async void BtnRemovePat_OnClick(object? sender, RoutedEventArgs e)
     {
-        _ = Logger.LogI("Removing personal access token");
-        SecretsManager.ClearSecret("pat");
-        _ = Logger.LogI("Personal access token removed");
-        ShowToast("Personal access token removed.");
+        try { await _session.Client.RemoveTokenAsync(); }
+        catch (Exception exception) when (DaemonSession.IsExpected(exception))
+        {
+            await ShowToastAsync(exception.Message);
+            return;
+        }
+        await ShowToastAsync("Personal access token removed.");
+    }
+
+    /// <summary>The daemon never opens the keyring's password dialog; this app may, because the user asked.</summary>
+    private async void BtnUnlockKeyring_OnClick(object? sender, RoutedEventArgs e)
+    {
+        BtnUnlockKeyring.IsEnabled = false;
+        try
+        {
+            await Task.Run(() => new KeyringAccessTokenStore().Lookup());
+            // Makes the daemon look again, which updates the status.
+            await _session.Client.GetTokenStatusAsync();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            _ = Logger.LogW($"The keyring was not unlocked ({exception.GetType().Name})");
+            await ShowToastAsync("The keyring could not be unlocked.");
+        }
+        finally { BtnUnlockKeyring.IsEnabled = true; }
     }
 
     private void InputElement_OnPointerPressed(object? sender, PointerPressedEventArgs e)

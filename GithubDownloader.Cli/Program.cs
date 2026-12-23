@@ -237,12 +237,7 @@ public static class Program
     private static async Task ShareCrashReportChoiceAsync(DaemonClient client)
     {
         DiagnosticsSettings settings = DiagnosticsSettings.Load();
-        string level = settings.Level switch
-        {
-            DiagnosticsLevel.Crashes => "crashes",
-            DiagnosticsLevel.CrashesAndLogs => "crashesAndLogs",
-            _ => "off"
-        };
+        string level = CrashReporting.LevelName(settings.Level) ?? "off";
         try { await client.SetCrashReportsAsync(new SetCrashReportsRequest(level, settings.CustomServer)); }
         catch (DaemonUnavailableException) { }
     }

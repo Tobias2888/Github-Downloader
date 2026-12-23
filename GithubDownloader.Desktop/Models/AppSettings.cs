@@ -30,7 +30,14 @@ public class AppSettings
             if (File.Exists(_appSettingsFilePath))
             {
                 string jsonString = File.ReadAllText(_appSettingsFilePath);
-                AppSettings settings = JsonSerializer.Deserialize<AppSettings>(jsonString) ?? new();
+                AppSettings settings;
+                try { settings = JsonSerializer.Deserialize<AppSettings>(jsonString) ?? new(); }
+                catch (JsonException exception)
+                {
+                    // An import can bring any file; the window state and notifications are not worth not starting.
+                    if (writeLogs) Logger.LogW($"The desktop settings are damaged; using the defaults ({exception.Message})");
+                    settings = new();
+                }
                 settings.Notifications ??= new();
                 settings.Shared = shared;
                 if (writeLogs) Logger.LogI("Application settings loaded");

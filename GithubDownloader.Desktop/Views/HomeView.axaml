@@ -61,6 +61,10 @@
               </Border>
               
               <TextBlock Text="Manage Personal Access Token" Classes="SubTitle"/>
+              <StackPanel Name="KeyringNotice" IsVisible="False" Spacing="6">
+                  <TextBlock Text="Your keyring is locked, so GitHub is used without your saved token." TextWrapping="Wrap" Foreground="#FFCF80"/>
+                  <Button Name="BtnUnlockKeyring" Content="Unlock keyring" Click="BtnUnlockKeyring_OnClick"/>
+              </StackPanel>
               <TextBox Name="TbxPat" PlaceholderText="Personal Access Token"/>
               <Button Name="BtnSetPat" Click="BtnSetPat_OnClick" Content="Set personal Access Token"/>
               <Button Name="BtnRemovePat" Click="BtnRemovePat_OnClick" Content="Remove personal Access Token" Background="#EC4C4C"/>

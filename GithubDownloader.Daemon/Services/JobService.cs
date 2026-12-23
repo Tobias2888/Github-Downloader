@@ -40,7 +40,7 @@ public sealed class JobService(JobQueue queue, RepositoryService repositories, S
     {
         Repo[] repos = repositories.Select(request.RepoUrls);
         if (request.RepoUrls is { Count: 1 } && repos.Length == 0) throw new KeyNotFoundException("This repository is not tracked.");
-        string title = repos.Length == 1 && request.RepoUrls is { Count: > 0 } ? $"{verb} {repos[0].Name}" : $"{verb} {repos.Length} repositories";
+        string title = repos.Length == 1 && request.RepoUrls is { Count: > 0 } ? $"{verb} {repos[0].Name}" : repos.Length == 1 ? $"{verb} 1 repository" : $"{verb} {repos.Length} repositories";
         string[] targets = repos.Select(repo => repo.Url).ToArray();
         return queue.Enqueue(new JobRequest(request.Kind, targets, title, origin, clientId, repos.Length), async context =>
         {

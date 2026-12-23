@@ -475,9 +475,48 @@
                     </StackPanel>
                 </Border>
 
+                <Border Name="WebAccess" CornerRadius="12" Padding="16" Background="#2B2B35" IsVisible="{Binding IsWebAvailable}">
+                    <StackPanel Spacing="15">
+                        <TextBlock Text="Web access" Classes="SubTitle"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Use GitHub Downloader in a web browser" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            <ToggleSwitch Name="TglWebAccess" Grid.Column="1" IsChecked="{Binding WebEnabled, Mode=TwoWay}" OnContent="" OffContent=""/>
+                        </Grid>
+                        <TextBlock Text="Log in with your user name and password of this computer." TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
+                        <TextBlock Text="Reachable from"/>
+                        <ComboBox Name="WebAccessSelector" SelectedIndex="{Binding WebAccessIndex, Mode=TwoWay}">
+                            <ComboBoxItem Content="This computer only"/>
+                            <ComboBoxItem Content="Other computers in the network"/>
+                        </ComboBox>
+                        <Border Name="NetworkAccessConfirmation" IsVisible="{Binding ShowNetworkAccessConfirmation}"
+                                BorderBrush="#B98240" BorderThickness="1" CornerRadius="8" Padding="12">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="Allow access from the network? The connection is not encrypted, so others in the network could read your password. Use an HTTPS reverse proxy outside of a network you trust."
+                                           TextWrapping="Wrap"/>
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button Name="ConfirmNetworkAccess" Content="Allow" Click="ConfirmNetworkAccess_OnClick"/>
+                                    <Button Name="CancelNetworkAccess" Content="Cancel" Click="CancelNetworkAccess_OnClick"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="Port"/>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <NumericUpDown Name="WebPort" Minimum="1024" Maximum="65535" Increment="1" FormatString="0" Value="{Binding WebPort, Mode=TwoWay}"/>
+                            <Button Name="SaveWebPort" Grid.Column="1" Content="Save port" Click="SaveWebPort_OnClick"/>
+                        </Grid>
+                        <SelectableTextBlock Name="WebAddresses" Text="{Binding WebAddresses}" TextWrapping="Wrap" Foreground="White" Margin="5"
+                                             IsVisible="{Binding WebAddresses, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                        <TextBlock Name="WebStatus" Text="{Binding WebStatus}" TextWrapping="Wrap" Foreground="#FFCF80"
+                                   IsVisible="{Binding WebStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                        <TextBlock Text="To run GitHub Downloader as a server for the whole computer, use: sudo ghd daemon mode server"
+                                   TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
+                    </StackPanel>
+                </Border>
+
                 <Border CornerRadius="12" Padding="16" Background="#2B2B35">
                     <StackPanel Spacing="15">
                         <TextBlock Text="Logs" Classes="SubTitle"/>
+                        <Button Name="ShowLogButton" Content="Show live log" HorizontalAlignment="Stretch" Click="ShowLog_OnClick"/>
                         <TextBlock Text="{Binding LogsFolder}" TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
                         <Button Name="OpenLogsFolderButton" Content="Open logs folder" HorizontalAlignment="Stretch"
                                 Command="{Binding OpenLogsFolder}" CommandParameter="{Binding $parent[UserControl]}"/>
@@ -491,7 +530,7 @@
                             <NumericUpDown Name="SavedLogLimit" Minimum="1" Maximum="2147483647" Increment="1" FormatString="0"
                                            Value="{Binding LogsToKeep, Mode=TwoWay}"/>
                         </StackPanel>
-                        <TextBlock Text="Off keeps all logs. Changes are saved automatically. Older files beyond the limit are deleted when the next log file is created, usually at the next app start."
+                        <TextBlock Text="Off keeps all logs. Changes are saved automatically. The limit applies to the background service and to this app separately. Older files are deleted when the next log file is created."
                                    TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
                         <TextBlock Text="{Binding LogsStatus}" TextWrapping="Wrap"/>
                     </StackPanel>

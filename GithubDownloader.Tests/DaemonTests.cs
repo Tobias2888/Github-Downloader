@@ -25,7 +25,7 @@ public sealed class DaemonTests
     private static Repo Repository(string name) => new() { Url = $"https://api.github.com/repos/{name}/releases/latest", Name = name };
     private static string Route(Repo repo) => "api/repositories/" + Uri.EscapeDataString(repo.Url);
 
-    private static int FreePort()
+    internal static int FreePort()
     {
         using TcpListener listener = new(IPAddress.Loopback, 0);
         listener.Start();

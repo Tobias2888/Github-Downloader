@@ -1,7 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:models="clr-namespace:GithubDownloader.Core.Models;assembly=GithubDownloader.Core"
-             x:Class="GithubDownloader.Desktop.Views.LocalAppsView" Loaded="OnLoaded">
+             x:Class="GithubDownloader.Desktop.Views.LocalAppsView">
     <Grid Margin="0,16,0,0" RowDefinitions="Auto,Auto,*">
         <Grid ColumnDefinitions="*,Auto">
             <TextBlock Text="Local apps" Classes="SubTitle" VerticalAlignment="Center"/>

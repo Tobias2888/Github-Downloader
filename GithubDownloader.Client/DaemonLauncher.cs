@@ -47,6 +47,7 @@ public static class DaemonLauncher
     /// <summary>Returns null if no daemon is running.</summary>
     public static async Task<DaemonStatusResponse?> TryConnectAsync(DaemonClient client, CancellationToken cancellation = default)
     {
+        if (client.IsSocketMissing) return null;
         try { return await client.GetStatusAsync(cancellation); }
         catch (DaemonUnavailableException) { return null; }
     }

@@ -7,7 +7,7 @@
         mc:Ignorable="d" d:DesignWidth="500" d:DesignHeight="440"
         x:Class="GithubDownloader.Desktop.DownloadStatus"
         x:DataType="viewModels:DownloadStatusViewModel"
-        Title="Download Status"
+        RequestedThemeVariant="Dark" Title="Download Status"
         Width="500"
         Height="440"
         MinWidth="380"
@@ -31,7 +31,7 @@
         </Style>
     </Window.Styles>
 
-    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="16">
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" Margin="16">
 
         <Grid ColumnDefinitions="*,Auto">
             <TextBlock Text="{Binding StatusText}"
@@ -94,8 +94,26 @@
             </ScrollViewer>
         </Border>
 
-        <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-            <Button Content="Cancel downloads"
+        <StackPanel Name="WaitingJobs" Grid.Row="4" Margin="0,8,0,0" Spacing="4" IsVisible="{Binding HasWaiting}">
+            <TextBlock Text="Waiting" FontWeight="SemiBold" Foreground="#EAEAEA"/>
+            <ItemsControl ItemsSource="{Binding Waiting}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="viewModels:WaitingJob">
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,2">
+                            <TextBlock Text="{Binding Title}" Foreground="#C7C7C7" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                            <Button Grid.Column="1" Content="Cancel" Padding="10,2" Click="BtnCancelWaiting_OnClick"/>
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+
+        <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <TextBlock Name="FailureText" Text="{Binding FailureText}" IsVisible="{Binding HasFailed}" Foreground="#EC4C4C"
+                       Margin="0,12,0,0" VerticalAlignment="Center"/>
+            <Button Name="BtnOpenLog" Content="Open log" IsVisible="{Binding HasFailed}"
+                    Margin="0,12,0,0" Padding="20,4" Click="BtnOpenLog_OnClick"/>
+            <Button Name="BtnCancel" Content="Cancel"
                     IsVisible="{Binding IsUpdating}"
                     IsEnabled="{Binding CanCancel}"
                     Margin="0,12,0,0"
