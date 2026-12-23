@@ -24,7 +24,10 @@ internal sealed class DesktopActivationService : IDisposable
     public DesktopActivationService(string instanceName, bool showWindow = true)
     {
         InstanceName = instanceName;
-        _instanceMutex = new(false, instanceName + "-instance");
+        // On Linux a "session" is not a login: desktops start apps in sessions of their own, so a lock within one
+        // session would not see an instance that was started another way.
+        _instanceMutex = new(false, instanceName + "-instance",
+            new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = OperatingSystem.IsWindows() });
         try
         {
             IsPrimaryInstance = _instanceMutex.WaitOne(0);
