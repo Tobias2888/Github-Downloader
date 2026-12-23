@@ -1,13 +1,13 @@
 using System.Security.Claims;
 using GithubDownloader.Core.Contracts;
-using GithubDownloader.Web.Services;
+using GithubDownloader.Daemon.Services;
 using LoggerLib;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
-namespace GithubDownloader.Web.Controllers;
+namespace GithubDownloader.Daemon.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]

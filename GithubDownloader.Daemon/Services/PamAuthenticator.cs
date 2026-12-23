@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace GithubDownloader.Web.Services;
+namespace GithubDownloader.Daemon.Services;
 
 /// <summary>Checks a Linux account's password through PAM.</summary>
 public interface IPasswordAuthenticator

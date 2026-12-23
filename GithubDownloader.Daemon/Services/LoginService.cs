@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 
-namespace GithubDownloader.Web.Services;
+namespace GithubDownloader.Daemon.Services;
 
 public enum LoginResult
 {

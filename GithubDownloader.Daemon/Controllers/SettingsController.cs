@@ -2,9 +2,9 @@ using GithubDownloader.Core.Diagnostics;
 using LoggerLib;
 using Microsoft.AspNetCore.Mvc;
 using GithubDownloader.Core.Contracts;
-using GithubDownloader.Web.Services;
+using GithubDownloader.Daemon.Services;
 
-namespace GithubDownloader.Web.Controllers;
+namespace GithubDownloader.Daemon.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]

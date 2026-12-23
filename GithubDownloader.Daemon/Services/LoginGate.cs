@@ -1,4 +1,4 @@
-namespace GithubDownloader.Web.Services;
+namespace GithubDownloader.Daemon.Services;
 
 /// <summary>Keeps everything except the login page behind the login.</summary>
 public static class LoginGate

@@ -2,7 +2,7 @@
   <Project Path="GithubDownloader.Cli/GithubDownloader.Cli.csproj" />
   <Project Path="GithubDownloader.Core/GithubDownloader.Core.csproj" />
   <Project Path="GithubDownloader.Desktop/GithubDownloader.Desktop.csproj" />
-  <Project Path="GithubDownloader.Web/GithubDownloader.Web.csproj" />
+  <Project Path="GithubDownloader.Daemon/GithubDownloader.Daemon.csproj" />
   <Project Path="GithubDownloader.Tests/GithubDownloader.Tests.csproj" />
   <Folder Name="/libs/">
     <Project Path="libs/KdeNotificationDBusLib/KdeNotificationDBusLib/KdeNotificationDBusLib.csproj" />

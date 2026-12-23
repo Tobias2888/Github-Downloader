@@ -3,7 +3,7 @@ using GithubDownloader.Core;
 using GithubDownloader.Core.Models;
 using Microsoft.AspNetCore.Mvc;
 
-namespace GithubDownloader.Web.Controllers;
+namespace GithubDownloader.Daemon.Controllers;
 
 [ApiController]
 [Route("api/history")]

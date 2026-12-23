@@ -1,4 +1,4 @@
-using GithubDownloader.Web.Services;
+using GithubDownloader.Daemon.Services;
 using Microsoft.AspNetCore.Http;
 using Xunit;
 

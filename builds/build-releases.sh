@@ -177,9 +177,9 @@ publish_and_copy GithubDownloader.Desktop osx-arm64 "$OSX_ARM64_PUBLISH_DIR" || 
 publish_and_copy GithubDownloader.Desktop win-x64 "$WIN_X64_PUBLISH_DIR" || exit 1
 publish_and_copy GithubDownloader.Desktop win-arm64 "$WIN_ARM64_PUBLISH_DIR" || exit 1
 
-publish_and_copy GithubDownloader.Web linux-x64 \
+publish_and_copy GithubDownloader.Daemon linux-x64 \
     "$WEB_LINUX_X64_PACKAGE_DIR/opt/Github-Downloader-Web" || exit 1
-publish_and_copy GithubDownloader.Web linux-arm64 \
+publish_and_copy GithubDownloader.Daemon linux-arm64 \
     "$WEB_LINUX_ARM64_PACKAGE_DIR/opt/Github-Downloader-Web" || exit 1
 
 show_title "Clearing previous release assets"

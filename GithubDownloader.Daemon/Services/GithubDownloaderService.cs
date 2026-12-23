@@ -11,7 +11,7 @@ using GithubDownloader.Core.Enums;
 using LoggerLib;
 using DTOs = GithubDownloader.Core.Contracts;
 
-namespace GithubDownloader.Web.Services;
+namespace GithubDownloader.Daemon.Services;
 
 public interface IGithubDownloaderService
 {

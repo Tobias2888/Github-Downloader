@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using GithubDownloader.Core.Models;
+using GithubDownloader.Core.Operations;
 
 namespace GithubDownloader.Core.History;
 
@@ -34,7 +35,7 @@ public sealed class HistoryStore
     {
         HistoryEntry entry = new()
         {
-            Id = Guid.NewGuid(), ParentId = parentId, BatchId = batchId, IsBatch = isBatch,
+            Id = Guid.NewGuid(), JobId = JobScope.Id ?? "", ParentId = parentId, BatchId = batchId, IsBatch = isBatch,
             RepositoryKey = repo is null || localFileName is not null ? "" : RepositoryKey(repo),
             RepositoryName = repo is null || localFileName is not null ? "" : SafeName(repo.Name),
             LocalFileName = localFileName is null ? "" : SafeFileName(localFileName),

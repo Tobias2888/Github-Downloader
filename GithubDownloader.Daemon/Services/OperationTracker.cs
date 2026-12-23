@@ -5,7 +5,7 @@ using LoggerLib;
 using OperationProgress = GithubDownloader.Core.Operations.OperationProgress;
 using DownloadProgress = GithubDownloader.Core.Downloads.DownloadProgress;
 
-namespace GithubDownloader.Web.Services;
+namespace GithubDownloader.Daemon.Services;
 
 public sealed class OperationTracker
 {
@@ -30,7 +30,7 @@ public sealed class OperationTracker
 
     public void Start(string title, int totalItems)
     {
-        _ = Logger.LogI($"Web operation started (items {totalItems})");
+        _ = Logger.LogI($"Operation started (items {totalItems})");
         lock (_lock)
         {
             _logs.Clear();
@@ -119,8 +119,8 @@ public sealed class OperationTracker
 
     public void Finish(bool success, string? error = null)
     {
-        if (success) _ = Logger.LogI("Web operation completed");
-        else _ = Logger.LogE("Web operation failed");
+        if (success) _ = Logger.LogI("Operation completed");
+        else _ = Logger.LogE("Operation failed");
         lock (_lock)
         {
             _isRunning = false;

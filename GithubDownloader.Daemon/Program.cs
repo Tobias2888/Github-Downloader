@@ -1,4 +1,4 @@
-using GithubDownloader.Web.Services;
+using GithubDownloader.Daemon.Services;
 using GithubDownloader.Core;
 using GithubDownloader.Core.Diagnostics;
 using GithubDownloader.Core.Configuration;
