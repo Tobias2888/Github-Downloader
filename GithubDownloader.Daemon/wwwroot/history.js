@@ -29,7 +29,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const rows = document.createDocumentFragment();
             for (const entry of page.entries) {
                 const row = document.createElement('tr');
-                row.title = entry.batchId ? `Batch: ${entry.batchId}` : `Operation: ${entry.id}`;
+                row.title = entry.jobId ? `Job: ${entry.jobId}` : entry.batchId ? `Batch: ${entry.batchId}` : `Operation: ${entry.id}`;
                 const status = entry.status === 'PartialFailure' ? 'Partial failure' : entry.status;
                 const cells = [
                     ['cell-time', 'Time', new Date(entry.startedAt).toLocaleString()],
@@ -67,6 +67,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     document.addEventListener('tabchange', (event) => { if (event.detail === 'history') { offset = 0; load(); } });
+    document.addEventListener('jobfinished', () => { if ($('history-panel').classList.contains('active')) load(); });
     if (document.getElementById('history-panel').classList.contains('active')) load();
     $('refreshHistory').addEventListener('click', () => { offset = 0; load(); });
     $('historyRepository').addEventListener('input', () => { offset = 0; load(); });

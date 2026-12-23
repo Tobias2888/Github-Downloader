@@ -14,10 +14,17 @@
             .replaceAll("'", '&#39;');
     }
 
-    async function apiRequest(path, { method, body } = {}) {
-        if (method === undefined) method = body !== undefined ? 'POST' : 'GET';
-        const options = { method, headers: {} };
-        if (body !== undefined) {
+    // Names this page to the daemon, which asks it the questions of the jobs it started.
+    // randomUUID does not exist on pages opened over plain HTTP from another computer.
+    const clientId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+
+    async function apiRequest(path, { method, body, file } = {}) {
+        if (method === undefined) method = body !== undefined || file ? 'POST' : 'GET';
+        const options = { method, headers: { 'X-Ghd-Client-Id': clientId } };
+        if (file) {
+            options.headers['Content-Type'] = 'application/octet-stream';
+            options.body = file;
+        } else if (body !== undefined) {
             options.headers['Content-Type'] = 'application/json';
             options.body = JSON.stringify(body);
         }
@@ -123,46 +130,40 @@
 
     /* ---------- Activity / progress ---------- */
 
-    const activity = {
-        panel: null, logs: null, bar: null, title: null, status: null,
-        count: null, percent: null, spinner: null, headerSpinner: null, pill: null, pillText: null,
-        pollTimer: null, runningCount: 0, ownsPolling: false,
-    };
+    // All unfinished jobs and some finished ones, by ID, no matter which interface started them.
+    const jobs = new Map();
+    const jobWaiters = new Map();
+    const activity = { panel: null, logs: null, bar: null, shown: null, failed: null, dismissed: false, lines: new Map() };
+    const isOpen = (job) => job.state === 'queued' || job.state === 'running';
 
     function initActivity() {
         activity.panel = $('activityPanel');
         activity.logs = $('activityLogs');
         activity.bar = $('activityBar');
-        activity.title = $('activityTitle');
-        activity.status = $('activityStatus');
-        activity.count = $('activityCount');
-        activity.percent = $('activityPercent');
-        activity.spinner = $('activitySpinner');
-        activity.headerSpinner = $('headerSpinner');
-        activity.pill = $('activityReopen');
-        activity.pillText = $('activityPillText');
-
         $('activityClose').addEventListener('click', () => {
-            activity.panel.classList.remove('visible');
-            updateActivityPill();
+            activity.dismissed = true;
+            renderActivity();
         });
-        $('activityToggle').addEventListener('click', () => {
-            activity.panel.classList.toggle('collapsed');
+        $('activityToggle').addEventListener('click', () => activity.panel.classList.toggle('collapsed'));
+        $('activityReopen').addEventListener('click', () => {
+            activity.dismissed = false;
+            activity.panel.classList.remove('collapsed');
+            renderActivity();
         });
-        if (activity.pill) {
-            activity.pill.addEventListener('click', () => {
-                activity.panel.classList.remove('collapsed');
-                activity.panel.classList.add('visible');
-                updateActivityPill();
-            });
-        }
+        $('activityCancel').addEventListener('click', () => { if (activity.shown) cancelJob(activity.shown.id); });
+        $('activityQueue').addEventListener('click', (e) => {
+            const button = e.target.closest('[data-job]');
+            if (button) cancelJob(button.dataset.job);
+        });
+        $('activityOpenLog').addEventListener('click', () => openLog(activity.failed));
     }
 
-    function updateActivityPill() {
-        if (!activity.pill) return;
-        const running = activity.runningCount > 0;
-        const visible = activity.panel.classList.contains('visible');
-        activity.pill.hidden = !(running && !visible);
+    async function cancelJob(id) {
+        try {
+            await apiRequest(`jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+        } catch (err) {
+            createToast(err.message, 'error');
+        }
     }
 
     function appendActivityLog(entry) {
@@ -176,158 +177,323 @@
         message.textContent = entry.message;
         line.append(time, message);
         activity.logs.appendChild(line);
+        while (activity.logs.childElementCount > 1000) activity.logs.firstChild.remove();
+        activity.logs.scrollTop = activity.logs.scrollHeight;
     }
 
-    function renderActivityLogs(logs) {
-        const existing = activity.logs.childElementCount;
-        if (logs.length < existing) {
+    // Takes the new state of one job. Its log holds only new lines, or all of them after a reconnect.
+    function applyJob(job) {
+        const known = jobs.get(job.id);
+        if (isOpen(job) && !known && ![...jobs.values()].some(isOpen)) {
+            // The log goes on from job to job until none is left, so the reason of a failure stays readable.
             activity.logs.innerHTML = '';
-            logs.forEach(appendActivityLog);
-            return;
+            activity.lines.clear();
+            activity.failed = null;
+            activity.dismissed = job.origin === 'auto';
         }
-        for (let i = existing; i < logs.length; i++) appendActivityLog(logs[i]);
-        if (logs.length > existing) activity.logs.scrollTop = activity.logs.scrollHeight;
-    }
-
-    function setActivityState(state) {
-        if (!state) return;
-        if (state.title) activity.title.textContent = state.title;
-        activity.status.textContent = state.status || '';
-        $('activityTransfer').textContent = state.transfer?.displayText || '';
-        activity.count.textContent = state.totalItems > 0
-            ? `${state.completedItems} / ${state.totalItems}`
-            : '';
-
-        if (activity.percent) {
-            activity.percent.textContent = (!state.indeterminate && state.percent != null)
-                ? `${Math.round(state.percent)}%`
-                : '';
+        jobs.set(job.id, job);
+        for (const entry of job.progress.logs) {
+            if (entry.sequence <= (activity.lines.get(job.id) || 0)) continue;
+            activity.lines.set(job.id, entry.sequence);
+            appendActivityLog(entry);
         }
+        if (job.state === 'failed' && (!known || isOpen(known))) activity.failed = job.id;
+        for (const old of [...jobs.values()].filter((other) => !isOpen(other)).slice(0, -10)) jobs.delete(old.id);
 
-        if (!state.indeterminate && state.percent != null) {
-            activity.bar.classList.remove('indeterminate');
-            activity.bar.style.width = `${Math.max(0, Math.min(100, state.percent))}%`;
-        } else {
-            activity.bar.classList.add('indeterminate');
-            activity.bar.style.width = '';
-        }
-
-        renderActivityLogs(state.logs || []);
-        activity.panel.classList.toggle('running', !!state.isRunning);
-        activity.spinner.hidden = !state.isRunning;
-
-        if (activity.pillText) {
-            activity.pillText.textContent = state.status || state.title || 'Working...';
-        }
-        updateActivityPill();
-    }
-
-    function startProgressPolling() {
-        stopProgressPolling();
-        activity.pollTimer = setInterval(async () => {
-            try {
-                const state = await apiRequest('updates/progress');
-                if (!state) return;
-
-                if (state.isRunning) {
-                    setActivityState(state);
-                    return;
-                }
-
-                // A restored operation (not driven by withProgress) has finished.
-                if (!activity.ownsPolling) {
-                    stopProgressPolling();
-                    setActivityState({ ...state, isRunning: false });
-                    finishActivity(state.success !== false);
-                    setActivityRunning(false);
-                }
-            } catch { /* ignore */ }
-        }, 400);
-    }
-
-    function finishActivity(success) {
-        $('activityTransfer').textContent = '';
-        activity.bar.classList.remove('indeterminate');
-        activity.bar.style.width = '100%';
-        activity.spinner.hidden = true;
-        activity.panel.classList.remove('running');
-        activity.panel.classList.add(success ? 'success' : 'error');
-    }
-
-    function stopProgressPolling() {
-        if (activity.pollTimer) {
-            clearInterval(activity.pollTimer);
-            activity.pollTimer = null;
+        renderActivity();
+        if (job.prompt && job.prompt.id !== openPrompt?.promptId) showPrompt(job);
+        if (openPrompt?.jobId === job.id && !job.prompt) closePrompt();
+        if (!isOpen(job) && known && isOpen(known)) {
+            jobWaiters.get(job.id)?.(job);
+            jobWaiters.delete(job.id);
+            document.dispatchEvent(new CustomEvent('jobfinished'));
         }
     }
 
-    function setActivityRunning(running) {
-        activity.runningCount = Math.max(0, activity.runningCount + (running ? 1 : -1));
-        const busy = activity.runningCount > 0;
-        if (activity.headerSpinner) activity.headerSpinner.hidden = !busy;
-        updateActivityPill();
+    function renderActivity() {
+        const open = [...jobs.values()].filter(isOpen);
+        const job = open.find((other) => other.state === 'running') || open[0]
+            || [...jobs.values()].filter((other) => activity.lines.has(other.id)).pop();
+        activity.shown = job || null;
+        const visible = !!job && !activity.dismissed;
+        const running = open.length > 0;
+        $('headerSpinner').hidden = !running;
+        activity.panel.classList.toggle('visible', visible);
+        $('activityReopen').hidden = !running || visible;
+        if (!job) return;
+
+        const progress = job.progress;
+        const waiting = job.waitingForInput && !job.prompt;
+        const origin = { cli: 'terminal', desktop: 'desktop app', web: 'web UI' }[job.origin];
+        $('activityTitle').textContent = job.title;
+        $('activityPillText').textContent = job.title;
+        $('activityStatus').textContent = job.state === 'queued' ? 'Waiting...'
+            : waiting ? `Waiting for an answer in the ${origin}`
+            : job.state === 'cancelled' ? 'Cancelled'
+            : job.state === 'succeeded' ? 'Completed'
+            : job.error || progress.status || '';
+        $('activityTransfer').textContent = job.state === 'running' ? progress.transfer?.displayText || '' : '';
+        $('activityCount').textContent = progress.totalItems > 1 ? `${progress.completedItems} / ${progress.totalItems}` : '';
+        const percent = !isOpen(job) ? 100 : !progress.indeterminate && progress.percent != null ? progress.percent : null;
+        $('activityPercent').textContent = job.state === 'running' && percent !== null ? `${Math.round(percent)}%` : '';
+        activity.bar.classList.toggle('indeterminate', percent === null);
+        activity.bar.style.width = percent === null ? '' : `${Math.max(0, Math.min(100, percent))}%`;
+        $('activitySpinner').hidden = !running;
+        activity.panel.classList.toggle('running', running);
+        activity.panel.classList.toggle('success', !running && job.state === 'succeeded' && !activity.failed);
+        activity.panel.classList.toggle('error', !running && (job.state !== 'succeeded' || !!activity.failed));
+
+        const queued = open.filter((other) => other !== job);
+        $('activityQueue').hidden = queued.length === 0;
+        $('activityQueue').innerHTML = queued.length === 0 ? '' : '<div class="activity-queue-title">Waiting</div>' + queued.map((other) =>
+            `<div class="activity-queue-item"><span>${escapeHtml(other.title)}</span><button class="btn btn-secondary btn-small" type="button" data-job="${escapeHtml(other.id)}">Cancel</button></div>`).join('');
+        $('activityFooter').hidden = !running && !activity.failed;
+        $('activityCancel').hidden = !isOpen(job);
+        $('activityFailure').textContent = activity.failed ? `Job ${activity.failed} failed.` : '';
+        $('activityOpenLog').hidden = !activity.failed;
     }
 
-    async function withProgress(title, work) {
-        activity.panel.classList.remove('collapsed', 'success', 'error');
-        activity.panel.classList.add('visible', 'running');
-        activity.title.textContent = title;
-        activity.status.textContent = 'Starting...';
-        $('activityTransfer').textContent = '';
-        activity.count.textContent = '';
-        activity.logs.innerHTML = '';
-        activity.bar.classList.remove('indeterminate');
-        activity.bar.style.width = '0%';
-        activity.spinner.hidden = false;
-        activity.ownsPolling = true;
-        setActivityRunning(true);
-        startProgressPolling();
+    // Starts a job and returns its last state once it has ended in any way. Its progress arrives as events.
+    async function runJob(request) {
+        const job = await apiRequest('jobs', { body: request });
+        // The events may have been faster than this answer.
+        if (!jobs.has(job.id)) applyJob(job);
+        activity.dismissed = false;
+        activity.panel.classList.remove('collapsed');
+        renderActivity();
+        const current = jobs.get(job.id);
+        const ended = isOpen(current) ? await new Promise((resolve) => jobWaiters.set(job.id, resolve)) : current;
+        if (ended.state === 'failed') throw new Error(ended.error || 'The operation failed.');
+        return ended;
+    }
 
+    /* ---------- Questions of a job ---------- */
+
+    let openPrompt = null;
+
+    function showPrompt(job) {
+        openPrompt = { jobId: job.id, promptId: job.prompt.id };
+        $('promptText').textContent = `Which file starts the app? The files were extracted to ${job.prompt.text}`;
+        $('promptChoice').innerHTML = job.prompt.choices.map((choice) => `<option value="${escapeHtml(choice)}">${escapeHtml(choice)}</option>`).join('')
+            + '<option value="">Another file...</option>';
+        $('promptPath').value = `${job.prompt.text.replace(/\/$/, '')}/`;
+        updatePromptPath();
+        showModal('promptModal');
+    }
+
+    function updatePromptPath() {
+        $('promptPathGroup').hidden = $('promptChoice').value !== '';
+    }
+
+    function closePrompt() {
+        openPrompt = null;
+        hideModal('promptModal');
+    }
+
+    async function answerPrompt(answer) {
+        if (!openPrompt) return;
+        const { jobId, promptId } = openPrompt;
         try {
-            const result = await work();
-            stopProgressPolling();
-            $('activityTransfer').textContent = '';
-
-            try {
-                const state = await apiRequest('updates/progress');
-                if (state) setActivityState({ ...state, isRunning: false });
-            } catch { /* ignore */ }
-
-            activity.bar.classList.remove('indeterminate');
-            activity.bar.style.width = '100%';
-            activity.spinner.hidden = true;
-            activity.panel.classList.remove('running');
-            activity.panel.classList.add('success');
-            return result;
+            await apiRequest(`jobs/${encodeURIComponent(jobId)}/answer`, { body: { promptId, answer } });
+            closePrompt();
         } catch (err) {
-            stopProgressPolling();
-            $('activityTransfer').textContent = '';
-            activity.bar.classList.remove('indeterminate');
-            activity.bar.style.width = '100%';
-            activity.spinner.hidden = true;
-            activity.panel.classList.remove('running');
-            activity.panel.classList.add('error');
-            activity.status.textContent = err.message;
-            appendActivityLog({ timestamp: new Date().toISOString(), message: err.message, level: 'error' });
-            throw err;
-        } finally {
-            activity.ownsPolling = false;
-            setActivityRunning(false);
+            createToast(err.message, 'error');
         }
     }
 
-    async function restoreActivityIfRunning() {
-        try {
-            const state = await apiRequest('updates/progress');
-            if (!state || !state.isRunning) return;
+    /* ---------- Live state ---------- */
 
-            activity.panel.classList.remove('collapsed', 'success', 'error');
-            activity.panel.classList.add('visible', 'running');
-            activity.ownsPolling = false;
-            setActivityState(state);
-            setActivityRunning(true);
-            startProgressPolling();
-        } catch { /* ignore */ }
+    let status = null;
+    let settings = null;
+    let connection = null;
+
+    // Opens an event connection that starts again by itself, and leaves for the login page once the session has ended.
+    function connect(path, handlers, { onOpen, onLost } = {}) {
+        let source = null;
+        let retry = null;
+        const open = () => {
+            source = new EventSource(`/api/${path}`);
+            for (const [name, handler] of Object.entries(handlers)) source.addEventListener(name, (event) => handler(JSON.parse(event.data)));
+            source.onopen = () => onOpen?.();
+            source.onerror = () => {
+                onLost?.();
+                if (source.readyState !== EventSource.CLOSED) return;
+                // The browser gives up after an error status, which can be an ended session.
+                apiRequest('daemon').catch(() => { });
+                retry = setTimeout(open, 3000);
+            };
+        };
+        open();
+        return { close: () => { clearTimeout(retry); source.close(); } };
+    }
+
+    function connectEvents() {
+        connection = connect(`events?clientId=${clientId}`, {
+            snapshot: applySnapshot,
+            repos: applyRepos,
+            repo: (repo) => applyRepos(repos.map((other) => (other.url === repo.url ? repo : other))),
+            settings: applySettings,
+            job: applyJob,
+            status: applyStatus,
+        }, { onLost: () => { $('statusText').textContent = 'Connection lost. Trying again...'; } });
+        window.addEventListener('pagehide', () => connection.close());
+        // The browser can keep the page and show it again with the back button.
+        window.addEventListener('pageshow', (event) => { if (event.persisted) window.location.reload(); });
+    }
+
+    function applySnapshot(snapshot) {
+        applyStatus(snapshot.status);
+        applySettings(snapshot.settings);
+        applyRepos(snapshot.repos);
+        // The daemon forgets its jobs when it restarts.
+        for (const job of [...jobs.values()].filter((other) => isOpen(other) && !snapshot.jobs.some((known) => known.id === other.id))) {
+            const error = 'The connection to the service was lost. A package that was being installed is still finished; see History.';
+            applyJob({ ...job, state: 'failed', error, waitingForInput: false, prompt: null,
+                progress: { ...job.progress, logs: [{ timestamp: new Date().toISOString(), message: error, level: 'error', sequence: (activity.lines.get(job.id) || 0) + 1 }] } });
+        }
+        // Jobs that ended before this page was opened are no news.
+        for (const job of snapshot.jobs) if (isOpen(job) || (jobs.has(job.id) && isOpen(jobs.get(job.id)))) applyJob(job);
+    }
+
+    function applyRepos(list) {
+        repos = list;
+        const count = `${repos.length} ${repos.length === 1 ? 'repository' : 'repositories'}`;
+        $('statusText').textContent = count;
+        $('infoRepoCount').textContent = String(repos.length);
+        if (currentRepo && !repos.some((repo) => repo.url === currentRepo.url)) {
+            currentRepo = null;
+            hideModal('repoDetailsModal');
+        }
+        renderReposTable();
+        renderUpdatesTable();
+        renderConfigPreview();
+    }
+
+    function applyStatus(value) {
+        const crashReportsChanged = status !== null && status.crashReports !== value.crashReports;
+        status = value;
+        const server = status.mode === 'server';
+        $('appVersion').textContent = `v${status.version}`;
+        $('infoVersion').textContent = status.version;
+        $('infoMode').textContent = server ? 'Server (whole computer)' : 'User';
+        $('patStorage').textContent = server ? 'Stored on the server in a file only root can read.' : 'Stored in the keyring of the user.';
+        $('keyringNotice').hidden = !status.keyringLocked;
+        showWebAccess();
+        if (crashReportsChanged) loadCrashReports();
+    }
+
+    // A field the user is working on keeps its value.
+    function setValue(id, value) {
+        const element = $(id);
+        if (element === document.activeElement) return;
+        if (element.type === 'checkbox') element.checked = value;
+        else element.value = String(value);
+    }
+
+    function applySettings(value) {
+        settings = value;
+        setValue('settingAutoCheck', settings.autoCheckForUpdates);
+        setValue('settingInterval', settings.checkForUpdatesInterval);
+        setValue('settingDownloadPath', settings.globalDownloadPath);
+        setValue('settingLogsToKeep', settings.logsToKeep);
+        setValue('settingAssetRule', settings.defaultAssetRule);
+    }
+
+    async function changeSetting(name, value) {
+        if (settings[name] === value) return;
+        try {
+            settings = await apiRequest('settings', { method: 'PATCH', body: { [name]: value } });
+            createToast('Setting saved', 'success');
+        } catch (err) {
+            createToast(`The setting was not saved: ${err.message}`, 'error');
+        }
+        applySettings(settings);
+    }
+
+    /* ---------- Web access ---------- */
+
+    function showWebAccess() {
+        setValue('webPort', status.web.port);
+        setValue('webAccess', status.web.access);
+        $('webAddresses').textContent = status.web.addresses.join('\n');
+        $('webError').textContent = status.web.error || '';
+    }
+
+    async function saveWebAccess() {
+        const port = parseInt($('webPort').value, 10);
+        const access = $('webAccess').value;
+        const change = {};
+        if (port !== status.web.port) change.port = port;
+        if (access !== status.web.access) change.access = access;
+        if (Object.keys(change).length === 0) return;
+
+        const here = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+        const warnings = [];
+        if (change.access === 'network') warnings.push('Allow access from the network? The connection is not encrypted, so others in the network could read your password. Use an HTTPS reverse proxy outside of a network you trust.');
+        if (change.access === 'local' && !here) warnings.push('This page will stop working on this device, because the web UI will only be reachable from the computer it runs on.');
+        if (change.port) warnings.push(`The address changes to port ${change.port}. You may have to log in again.`);
+        if (!confirmDialog(warnings.join('\n\n'))) { showWebAccess(); return; }
+
+        const btn = $('saveWebBtn');
+        setBusy(btn, true, 'Saving...');
+        try {
+            await apiRequest('daemon/web', { method: 'PATCH', body: change });
+            createToast('Web access changed', 'success');
+            // Behind a reverse proxy the page has another port, which stays.
+            if (change.port && location.port === String(status.web.port)) setTimeout(() => { location.port = String(change.port); }, 800);
+        } catch (err) {
+            createToast(err.message, 'error');
+        } finally {
+            setBusy(btn, false);
+            showWebAccess();
+        }
+    }
+
+    async function turnOffWeb() {
+        if (!confirmDialog('Turn off the web UI? This page stops working. To turn it on again, use the desktop app or run "ghd daemon web on" on the computer.')) return;
+        try {
+            await apiRequest('daemon/web', { method: 'PATCH', body: { enabled: false } });
+            connection.close();
+            $('statusText').textContent = 'The web UI is turned off.';
+        } catch (err) {
+            createToast(err.message, 'error');
+        }
+    }
+
+    /* ---------- Log ---------- */
+
+    let logConnection = null;
+    let logTimer = null;
+
+    function openLog(job) {
+        $('logJob').value = job || '';
+        showModal('logModal');
+        followLog();
+    }
+
+    function closeLog() {
+        logConnection?.close();
+        logConnection = null;
+        hideModal('logModal');
+    }
+
+    function followLog() {
+        logConnection?.close();
+        const list = $('logEntries');
+        const parameters = new URLSearchParams({ limit: 500, level: $('logLevel').value });
+        if ($('logJob').value.trim()) parameters.set('job', $('logJob').value.trim());
+        logConnection = connect(`logs/follow?${parameters}`, {
+            log: (entry) => {
+                const atEnd = list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
+                const line = document.createElement('div');
+                line.className = `log-line ${entry.level.toLowerCase()}`;
+                line.textContent = `${new Date(entry.time).toLocaleString([], { hour12: false })}  ${entry.jobId ? `[${entry.jobId}] ` : ''}${entry.text}`;
+                list.appendChild(line);
+                while (list.childElementCount > 3000) list.firstChild.remove();
+                if (atEnd) list.scrollTop = list.scrollHeight;
+            },
+            // A new connection sends the last lines again.
+        }, { onOpen: () => list.replaceChildren() });
     }
 
     function setBusy(button, busy, busyText) {
@@ -346,7 +512,6 @@
     /* ---------- State ---------- */
 
     let repos = [];
-    let updates = [];
     let currentRepo = null;
     let rootStatus = { isLinux: false, isRoot: false, requiresPassword: false };
     let passwordResolver = null;
@@ -367,27 +532,7 @@
         document.dispatchEvent(new CustomEvent('tabchange', { detail: tabName }));
     }
 
-    /* ---------- Status / Health ---------- */
-
-    async function refreshHealth() {
-        const text = $('statusText');
-        try {
-            const health = await apiRequest('health');
-            text.textContent = `${health.repoCount} ${health.repoCount === 1 ? 'repository' : 'repositories'}`;
-            $('appVersion').textContent = `v${health.version}`;
-        } catch {
-            text.textContent = 'Offline';
-        }
-    }
-
     /* ---------- Repositories ---------- */
-
-    async function loadRepos() {
-        const data = await apiRequest('repositories');
-        repos = data?.repos ?? [];
-        renderReposTable();
-        renderConfigPreview();
-    }
 
     function renderReposTable() {
         const tbody = $('repoTableBody');
@@ -458,14 +603,9 @@
         const btn = $('checkAllUpdatesBtn');
         setBusy(btn, true, 'Checking...');
         try {
-            const result = await withProgress('Checking for updates', async () => {
-                const response = await apiRequest('updates/search', { body: { repoUrls: null } });
-                return response;
-            });
-            updates = result?.updates ?? [];
-            renderUpdatesTable();
-            createToast(`Checked ${result?.totalChecked ?? 0} repositories`, updates.some(u => u.hasUpdate) ? 'info' : 'success');
-            await loadRepos();
+            const job = await runJob({ kind: 'search' });
+            const available = repos.filter(hasUpdate).length;
+            if (job.state === 'succeeded') createToast(available === 0 ? 'Everything is up to date' : `${available} ${available === 1 ? 'update' : 'updates'} available`, available ? 'info' : 'success');
         } catch (err) {
             createToast(`Check failed: ${err.message}`, 'error');
         } finally {
@@ -473,35 +613,35 @@
         }
     }
 
+    const hasUpdate = (repo) => !repo.isUpToDate && !!repo.tag;
+
     function renderUpdatesTable() {
         const tbody = $('updatesTableBody');
         const empty = $('emptyUpdates');
-        const available = updates.filter(u => u.hasUpdate);
+        const available = repos.filter(hasUpdate);
         tbody.innerHTML = '';
         empty.style.display = available.length === 0 ? 'flex' : 'none';
         $('updatesTableContainer').hidden = available.length === 0;
         if (available.length === 0) return;
 
-        for (const update of available) {
-            const repo = repos.find(r => r.url === update.repoUrl);
-            const selectedAsset = selectedAssetName(repo) || selectedAssetName(update);
+        for (const repo of available) {
             const tr = document.createElement('tr');
             tr.className = 'has-update';
             tr.innerHTML = `
                 <td class="cell-repo">
                     <div class="repo-cell">
-                        ${monogram(update.repoName)}
+                        ${monogram(repo.name)}
                         <div class="repo-name">
-                            <a class="repo-name-link" href="${escapeHtml(repoBaseUrl(update.repoUrl))}" target="_blank" rel="noopener">${repoTitle(update.repoName)}</a>
+                            <a class="repo-name-link" href="${escapeHtml(repoGithubLink(repo))}" target="_blank" rel="noopener">${repoTitle(repo.name)}</a>
                         </div>
                     </div>
                 </td>
-                <td class="cell-version" data-label="Version">${versionCell(update.currentTag, update.latestTag, true)}</td>
-                <td class="cell-asset" data-label="Asset">${assetCell(selectedAsset, 'No asset selected')}</td>
+                <td class="cell-version" data-label="Version">${versionCell(repo.currentVersion || repo.currentInstallTag, repo.tag, true)}</td>
+                <td class="cell-asset" data-label="Asset">${assetCell(selectedAssetName(repo), 'No asset selected')}</td>
                 <td class="cell-actions">
                     <div class="row-actions">
-                        <button class="btn btn-success btn-row" type="button" data-action="update" data-url="${escapeHtml(update.repoUrl)}">${icon('update', 15)}<span>Update</span></button>
-                        ${iconButton('changelog', update.repoUrl, 'Changelog')}
+                        <button class="btn btn-success btn-row" type="button" data-action="update" data-url="${escapeHtml(repo.url)}">${icon('update', 15)}<span>Update</span></button>
+                        ${iconButton('changelog', repo.url, 'Changelog')}
                     </div>
                 </td>`;
             tbody.appendChild(tr);
@@ -559,19 +699,20 @@
 
     /* ---------- Update ---------- */
 
-    async function updateRepos(urls) {
+    // Without URLs, all repositories that are not excluded.
+    async function installRepos(request, done) {
         const { needed, password } = await getRootPasswordIfNeeded();
-        if (needed && password === null) return;
-
-        const result = await withProgress('Updating repositories', async () => {
-            const response = await apiRequest('updates/install', { body: { repoUrls: urls, downloadAnyways: false, password } });
-            return response;
-        });
-        createToast(result?.message || 'Update complete', 'success');
-        (result?.installedAssets || []).forEach(a =>
-            appendActivityLog({ timestamp: new Date().toISOString(), message: `${a.repoName}: ${a.assetName} → ${a.localPath}`, level: 'success' }));
-        await loadRepos();
-        await refreshHealth();
+        if (needed && password === null) return false;
+        try {
+            const job = await runJob({ ...request, password });
+            if (job.state !== 'succeeded') return false;
+            const count = job.results.filter((result) => result.status === 'Succeeded').length;
+            createToast(count > 0 ? done : 'Everything is up to date', 'success');
+            return true;
+        } catch (err) {
+            createToast(err.message, 'error');
+            return false;
+        }
     }
 
     /* ---------- Add repo modal ---------- */
@@ -607,8 +748,6 @@
             createToast(`Added repository: ${repo.name}`, 'success');
             closeAddRepoModal();
             switchTab('repositories');
-            await loadRepos();
-            await refreshHealth();
         } catch (err) {
             createToast(`Failed to add repository: ${err.message}`, 'error');
         } finally {
@@ -748,44 +887,62 @@
         showModal('repoDetailsModal');
     }
 
-    function collectRepoDetailsBody() {
-        return {
+    // Only what was changed here, so that a change made elsewhere meanwhile is kept.
+    function collectRepoChanges(repo) {
+        const rule = $('detailAssetRule').value;
+        const values = {
             downloadPath: $('detailDownloadPath').value,
-            targetTag: $('detailTargetTag').value,
+            targetTag: $('detailTargetTag').value || repo.targetTag,
             includePrereleases: $('detailReleaseChannel').value === 'prerelease',
-            downloadAssetIndex: $('detailAssetRule').value.length > 0 ? null : parseInt($('detailAssetIndex').value, 10),
-            assetRule: $('detailAssetRule').value,
+            assetRule: rule,
             saveFileAnyway: $('detailSaveAnyway').checked,
             autoExtract: $('detailAutoExtract').checked,
             newFileName: $('detailNewFileName').value,
             excludedFromDownloadAll: $('detailExcluded').checked,
         };
+        const changes = Object.fromEntries(Object.entries(values).filter(([name, value]) => value !== repo[name]));
+        const index = parseInt($('detailAssetIndex').value, 10);
+        // Another version or channel has other files, so the position means nothing there.
+        const otherRelease = 'targetTag' in changes || 'includePrereleases' in changes;
+        if (rule.length === 0 && index >= 0 && !otherRelease && ('assetRule' in changes || index !== repo.downloadAssetIndex)) changes.downloadAssetIndex = index;
+        return changes;
+    }
+
+    async function saveRepoChanges(repo) {
+        const changes = collectRepoChanges(repo);
+        if (Object.keys(changes).length > 0) await apiRequest(`repositories/${encodeURIComponent(repo.url)}`, { method: 'PATCH', body: changes });
     }
 
     async function saveRepoDetails() {
         if (!currentRepo) return;
         const repo = currentRepo;
-
-        const body = collectRepoDetailsBody();
-
-        const btn = document.querySelector('#repoDetailsModal .modal-footer .btn-primary');
+        const btn = $('saveRepoDetails');
         setBusy(btn, true, 'Saving...');
         try {
-            await apiRequest(`repositories/${encodeURIComponent(repo.url)}`, { method: 'PUT', body });
-            const searchResult = await withProgress('Updating repository details', async () => {
-                return await apiRequest('updates/search', { body: { repoUrls: [repo.url] } });
-            });
+            await saveRepoChanges(repo);
             createToast('Repository updated', 'success');
             hideModal('repoDetailsModal');
-            await loadRepos();
+        } catch (err) {
+            createToast(`Failed to update repository: ${err.message}`, 'error');
+            return;
+        } finally {
+            setBusy(btn, false);
+        }
+        try {
+            await runJob({ kind: 'search', repoUrls: [repo.url] });
+        } catch (err) {
+            createToast(`Check failed: ${err.message}`, 'error');
+        }
+    }
 
-            const info = searchResult?.updates?.[0];
-            if (info) {
-                const index = updates.findIndex(u => u.repoUrl === repo.url);
-                if (index >= 0) updates[index] = info;
-                else updates.push(info);
-                renderUpdatesTable();
-            }
+    async function reinstallRepo() {
+        if (!currentRepo) return;
+        const repo = currentRepo;
+        const btn = $('reinstallRepo');
+        setBusy(btn, true, 'Reinstalling...');
+        try {
+            await saveRepoChanges(repo);
+            if (await installRepos({ kind: 'reinstall', repoUrls: [repo.url], checkFirst: true }, `Reinstalled ${repo.name || repo.url}`)) hideModal('repoDetailsModal');
         } catch (err) {
             createToast(`Failed to update repository: ${err.message}`, 'error');
         } finally {
@@ -793,59 +950,16 @@
         }
     }
 
-    async function reinstallRepo() {
-        if (!currentRepo) return;
-        const repo = currentRepo;
-
-        const btn = $('reinstallRepo');
-        setBusy(btn, true, 'Reinstalling...');
-        try {
-            const { needed, password } = await getRootPasswordIfNeeded();
-            if (needed && password === null) return;
-
-            await apiRequest(`repositories/${encodeURIComponent(repo.url)}`, { method: 'PUT', body: collectRepoDetailsBody() });
-            const result = await withProgress('Reinstalling repository', async () => {
-                await apiRequest('updates/search', { body: { repoUrls: [repo.url] } });
-                return await apiRequest('updates/install', { body: { repoUrls: [repo.url], downloadAnyways: true, password } });
-            });
-            createToast(`Reinstalled ${repo.name || repo.url}`, 'success');
-            (result?.installedAssets || []).forEach(a =>
-                appendActivityLog({ timestamp: new Date().toISOString(), message: `${a.repoName}: ${a.assetName} → ${a.localPath}`, level: 'success' }));
-            hideModal('repoDetailsModal');
-            await loadRepos();
-            await refreshHealth();
-        } catch (err) {
-            createToast(`Failed to reinstall repository: ${err.message}`, 'error');
-        } finally {
-            setBusy(btn, false);
-        }
-    }
-
     async function reinstallAllRepos() {
-        const urls = repos.map(r => r.url);
-        if (urls.length === 0) {
+        if (repos.length === 0) {
             createToast('No repositories to reinstall', 'info');
             return;
         }
-        if (!confirmDialog(`Re-download and reinstall all ${urls.length} repositories?`)) return;
-
+        if (!confirmDialog(`Re-download and reinstall all ${repos.length} repositories?`)) return;
         const btn = $('reinstallAllBtn');
         setBusy(btn, true, 'Reinstalling...');
         try {
-            const { needed, password } = await getRootPasswordIfNeeded();
-            if (needed && password === null) return;
-
-            const result = await withProgress('Reinstalling all repositories', async () => {
-                await apiRequest('updates/search', { body: { repoUrls: urls } });
-                return await apiRequest('updates/install', { body: { repoUrls: urls, downloadAnyways: true, password } });
-            });
-            createToast(result?.message || 'Reinstall complete', 'success');
-            (result?.installedAssets || []).forEach(a =>
-                appendActivityLog({ timestamp: new Date().toISOString(), message: `${a.repoName}: ${a.assetName} → ${a.localPath}`, level: 'success' }));
-            await loadRepos();
-            await refreshHealth();
-        } catch (err) {
-            createToast(`Failed to reinstall repositories: ${err.message}`, 'error');
+            await installRepos({ kind: 'reinstall', checkFirst: true, skipExcluded: false }, 'Reinstall complete');
         } finally {
             setBusy(btn, false);
         }
@@ -864,13 +978,19 @@
 
     /* ---------- Config tab ---------- */
 
+    // Fetched rather than opened as a link, so that a failure shows its reason.
     async function exportConfig() {
-        const path = $('exportPath').value.trim();
         const btn = $('exportConfigBtn');
         setBusy(btn, true, 'Exporting...');
         try {
-            const result = await apiRequest('config/export', { method: 'POST', body: { destinationPath: path } });
-            createToast(result?.message || 'Configuration exported', 'success');
+            const res = await fetch('/api/config/download');
+            if (res.status === 401) { window.location.replace('/login.html'); return; }
+            if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `Request failed (${res.status})`);
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(await res.blob());
+            link.download = 'github-downloader-config.zip';
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 60000);
         } catch (err) {
             createToast(`Export failed: ${err.message}`, 'error');
         } finally {
@@ -879,14 +999,18 @@
     }
 
     async function importConfig() {
-        const path = $('importPath').value.trim();
+        const file = $('importFile').files[0];
+        if (!file) {
+            createToast('Choose a file first', 'error');
+            return;
+        }
+        if (!confirmDialog(`Replace the current configuration with "${file.name}"?`)) return;
         const btn = $('importConfigBtn');
         setBusy(btn, true, 'Importing...');
         try {
-            const result = await apiRequest('config/import', { method: 'POST', body: { sourcePath: path } });
+            const result = await apiRequest(`config/upload?name=${encodeURIComponent(file.name)}`, { file });
             createToast(result?.message || 'Configuration imported', 'success');
-            await loadRepos();
-            await refreshHealth();
+            $('importFile').value = '';
             switchTab('repositories');
         } catch (err) {
             createToast(`Import failed: ${err.message}`, 'error');
@@ -896,15 +1020,6 @@
     }
 
     /* ---------- Settings tab ---------- */
-
-    async function loadSettingsInfo() {
-        try {
-            const info = await apiRequest('settings/info');
-            $('infoVersion').textContent = info.version;
-            $('infoRepoCount').textContent = String(info.repoCount);
-            $('appVersion').textContent = `v${info.version}`;
-        } catch { /* keep defaults */ }
-    }
 
     function describeCrashReports(status) {
         const where = status.customServer ? 'your Crashdesk server' : 'the built-in Crashdesk server';
@@ -987,14 +1102,7 @@
         try {
             const result = await apiRequest('settings/clear-data', { method: 'POST' });
             createToast(result?.message || 'All data cleared', 'success');
-            repos = [];
-            updates = [];
-            renderReposTable();
-            renderUpdatesTable();
-            renderConfigPreview();
-            await loadSettingsInfo();
             await loadCrashReports();
-            await refreshHealth();
         } catch (err) {
             createToast(`Failed to clear data: ${err.message}`, 'error');
         } finally {
@@ -1017,6 +1125,15 @@
         if (!document.querySelector('.modal.open')) overlay.classList.remove('visible');
     }
 
+    function closeModals() {
+        // The job waits for this answer, so it cannot simply be put aside.
+        if (openPrompt) return;
+        if (passwordResolver) settlePassword(null);
+        if (logConnection) closeLog();
+        document.querySelectorAll('.modal').forEach(m => m.classList.remove('open'));
+        $('modalOverlay').classList.remove('visible');
+    }
+
     /* ---------- Event delegation ---------- */
 
     function handleRowAction(action, url, sourceElement) {
@@ -1028,15 +1145,12 @@
             }
             case 'changelog': {
                 const repo = repos.find(r => r.url === url);
-                const update = updates.find(u => u.repoUrl === url);
-                const changelog = repo?.latestChangelog ?? update?.changelog;
-                openChangelog(url, changelog);
+                openChangelog(url, repo?.latestChangelog);
                 break;
             }
             case 'update': {
                 const repoEntry = repos.find(r => r.url === url);
-                createToast(`Updating ${repoEntry?.name || url}...`, 'info');
-                updateRepos([url]);
+                installRepos({ kind: 'update', repoUrls: [url] }, `Updated ${repoEntry?.name || url}`);
                 break;
             }
             case 'delete': {
@@ -1054,8 +1168,6 @@
         try {
             await apiRequest(`repositories/${encodeURIComponent(url)}`, { method: 'DELETE' });
             createToast('Repository removed', 'success');
-            await loadRepos();
-            await refreshHealth();
         } catch (err) {
             createToast(`Failed to remove repository: ${err.message}`, 'error');
         }
@@ -1096,17 +1208,16 @@
 
         $('checkAllUpdatesBtn').addEventListener('click', checkAllUpdates);
         $('updateAllBtn').addEventListener('click', () => {
-            const urls = repos.map(r => r.url);
-            if (urls.length === 0) {
+            if (repos.length === 0) {
                 createToast('No repositories to update', 'info');
                 return;
             }
-            updateRepos(urls);
+            installRepos({ kind: 'update' }, 'Update complete');
         });
 
         $('closeRepoDetailsModal').addEventListener('click', () => hideModal('repoDetailsModal'));
         $('closeRepoDetails').addEventListener('click', () => hideModal('repoDetailsModal'));
-        document.querySelector('#repoDetailsModal .modal-footer .btn-primary').addEventListener('click', saveRepoDetails);
+        $('saveRepoDetails').addEventListener('click', saveRepoDetails);
         $('reinstallRepo').addEventListener('click', reinstallRepo);
 
         $('closeChangelogModal').addEventListener('click', () => hideModal('changelogModal'));
@@ -1149,18 +1260,25 @@
         });
         $('clearAllDataBtn').addEventListener('click', clearAllData);
 
-        $('modalOverlay').addEventListener('click', () => {
-            if (passwordResolver) settlePassword(null);
-            document.querySelectorAll('.modal').forEach(m => m.classList.remove('open'));
-            $('modalOverlay').classList.remove('visible');
-        });
+        $('settingAutoCheck').addEventListener('change', (e) => { e.target.blur(); changeSetting('autoCheckForUpdates', e.target.checked); });
+        $('settingInterval').addEventListener('change', (e) => { e.target.blur(); changeSetting('checkForUpdatesInterval', parseInt(e.target.value, 10) || settings.checkForUpdatesInterval); });
+        $('settingLogsToKeep').addEventListener('change', (e) => { e.target.blur(); changeSetting('logsToKeep', Number.isNaN(parseInt(e.target.value, 10)) ? settings.logsToKeep : parseInt(e.target.value, 10)); });
+        $('settingDownloadPath').addEventListener('change', (e) => { e.target.blur(); changeSetting('globalDownloadPath', e.target.value.trim()); });
+        $('settingAssetRule').addEventListener('change', (e) => { e.target.blur(); changeSetting('defaultAssetRule', e.target.value); });
+        $('saveWebBtn').addEventListener('click', saveWebAccess);
+        $('turnOffWebBtn').addEventListener('click', turnOffWeb);
+        $('showLogBtn').addEventListener('click', () => openLog(null));
+        $('closeLogModal').addEventListener('click', closeLog);
+        $('logLevel').addEventListener('change', followLog);
+        $('logJob').addEventListener('input', () => { clearTimeout(logTimer); logTimer = setTimeout(followLog, 400); });
+        $('promptChoice').addEventListener('change', updatePromptPath);
+        $('confirmPrompt').addEventListener('click', () => answerPrompt($('promptChoice').value || $('promptPath').value.trim()));
+        $('cancelPrompt').addEventListener('click', () => answerPrompt(null));
+
+        $('modalOverlay').addEventListener('click', closeModals);
 
         document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') {
-                if (passwordResolver) settlePassword(null);
-                document.querySelectorAll('.modal').forEach(m => m.classList.remove('open'));
-                $('modalOverlay').classList.remove('visible');
-            }
+            if (e.key === 'Escape') closeModals();
         });
 
         $('patInput').addEventListener('input', () => {
@@ -1190,23 +1308,13 @@
         switchTab(location.hash.slice(1) || 'repositories', { updateUrl: false });
         window.addEventListener('popstate', () => switchTab(location.hash.slice(1) || 'repositories', { updateUrl: false }));
         await initLogin();
-
-        await restoreActivityIfRunning();
-
-        await refreshHealth();
-        await loadSettingsInfo();
+        connectEvents();
         await loadCrashReports();
 
         try {
             const patStatus = await apiRequest('settings/pat');
             $('removePatBtn').disabled = !patStatus?.hasPat;
         } catch { /* ignore */ }
-
-        try {
-            await loadRepos();
-        } catch (err) {
-            createToast(`Failed to load repositories: ${err.message}`, 'error');
-        }
     }
 
     document.addEventListener('DOMContentLoaded', init);

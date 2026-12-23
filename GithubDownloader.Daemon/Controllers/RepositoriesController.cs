@@ -36,7 +36,6 @@ public sealed class RepositoriesController(RepositoryService repositories) : Con
 
     /// <summary>Changes only the given values, so two clients can edit different settings at the same time.</summary>
     [HttpPatch("{repoUrl}")]
-    [HttpPut("{repoUrl}")]
     public async Task<ActionResult<RepoResponse>> Update(string repoUrl, UpdateRepoRequest request) =>
         await repositories.UpdateAsync(Uri.UnescapeDataString(repoUrl), request) is RepoResponse repo ? repo : NotFound(NotTracked);
 

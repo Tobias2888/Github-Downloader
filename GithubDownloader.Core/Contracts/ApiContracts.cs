@@ -92,76 +92,10 @@ public record ConfigOperationResponse(
     string Message
 );
 
-public record SearchUpdatesRequest(
-    List<string>? RepoUrls = null
-);
-
-public record SearchUpdatesResponse(
-    List<RepoUpdateInfo> Updates,
-    int TotalChecked
-);
-
-public record RepoUpdateInfo(
-    string RepoUrl,
-    string RepoName,
-    string CurrentTag,
-    string LatestTag,
-    bool HasUpdate,
-    List<string> AssetNames,
-    string? Changelog
-);
-
-public record DownloadRequest(
-    List<string> RepoUrls,
-    bool DownloadAnyways = false
-);
-
-public record DownloadProgress(
-    string RepoUrl,
-    string RepoName,
-    double ProgressPercent,
-    string Status
-);
-
-public record DownloadResponse(
-    bool Success,
-    string Message,
-    List<DownloadedAsset> DownloadedAssets
-);
-
-public record DownloadedAsset(
-    string RepoUrl,
-    string RepoName,
-    string AssetName,
-    string Tag,
-    string LocalPath,
-    bool Installed
-);
-
-public record InstallRequest(
-    List<string> RepoUrls,
-    bool DownloadAnyways = false,
-    string? Password = null
-);
-
 public record RootStatusResponse(
     bool IsLinux,
     bool IsRoot,
     bool RequiresPassword
-);
-
-public record InstallResponse(
-    bool Success,
-    string Message,
-    List<InstalledAsset> InstalledAssets
-);
-
-public record InstalledAsset(
-    string RepoUrl,
-    string RepoName,
-    string AssetName,
-    string Tag,
-    string LocalPath
 );
 
 public record HealthResponse(
@@ -179,11 +113,6 @@ public record SetPatRequest(
 public record PatStatusResponse(
     bool HasPat,
     bool Locked = false
-);
-
-public record SettingsInfoResponse(
-    string Version,
-    int RepoCount
 );
 
 public record CrashReportsResponse(

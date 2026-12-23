@@ -19,9 +19,6 @@ public sealed class SettingsController(SharedSettingsService settings, Repositor
     [HttpPatch]
     public SharedSettingsResponse Update(UpdateSharedSettingsRequest request) => settings.Update(request);
 
-    [HttpGet("info")]
-    public SettingsInfoResponse GetInfo() => new(AppInfo.Version, repositories.Select(null).Length);
-
     [HttpGet("pat")]
     public PatStatusResponse GetPatStatus()
     {

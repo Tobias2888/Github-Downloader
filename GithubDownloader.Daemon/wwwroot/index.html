@@ -43,7 +43,7 @@
             <!-- Repositories Tab -->
             <section class="tab-panel active" id="repositories-panel">
                 <div class="panel-header">
-                    <div><h2>Repositories</h2><p class="hint">GitHub releases tracked and installed on this server.</p></div>
+                    <div><h2>Repositories</h2><p class="hint">GitHub releases tracked and installed on this computer.</p></div>
                     <button class="btn btn-primary" id="addRepoBtn">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                         Add Repository
@@ -150,16 +150,12 @@
             <!-- Config Tab -->
             <section class="tab-panel" id="config-panel">
                 <div class="panel-header">
-                    <div><h2>Configuration</h2><p class="hint">Export or import the list of tracked repositories.</p></div>
+                    <div><h2>Configuration</h2><p class="hint">Export or import your repositories and settings.</p></div>
                 </div>
                 <div class="config-grid">
                     <div class="config-card">
                         <h3>Export Configuration</h3>
-                        <p>Save your repository configuration to a JSON file</p>
-                        <div class="form-group">
-                            <label for="exportPath">Destination Path</label>
-                            <input type="text" id="exportPath" placeholder="/path/to/config.json" value="./github-downloader-config.json">
-                        </div>
+                        <p>Download your repositories and settings as a file. It does not contain your access token.</p>
                         <button class="btn btn-primary" id="exportConfigBtn">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                             Export
@@ -167,10 +163,10 @@
                     </div>
                     <div class="config-card">
                         <h3>Import Configuration</h3>
-                        <p>Load repository configuration from a JSON file</p>
+                        <p>Replace the current configuration with an exported file. Not possible while an operation is running.</p>
                         <div class="form-group">
-                            <label for="importPath">Source Path</label>
-                            <input type="text" id="importPath" placeholder="/path/to/config.json" value="./github-downloader-config.json">
+                            <label for="importFile">File (.zip, .tar.gz or .json)</label>
+                            <input type="file" id="importFile" accept=".zip,.gz,.tgz,.json">
                         </div>
                         <button class="btn btn-primary" id="importConfigBtn">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
@@ -187,9 +183,49 @@
             <!-- Settings Tab -->
             <section class="tab-panel" id="settings-panel">
                 <div class="panel-header">
-                    <div><h2>Settings</h2><p class="hint">Access token, crash reports, logs and maintenance.</p></div>
+                    <div><h2>Settings</h2><p class="hint">Updates, web access, access token, crash reports, logs and maintenance.</p></div>
                 </div>
                 <div class="settings-grid">
+                    <div class="settings-card">
+                        <h3>General</h3>
+                        <label class="checkbox-label field-row" style="justify-content:space-between">
+                            <span>Check for updates automatically</span>
+                            <span class="switch"><input type="checkbox" id="settingAutoCheck"><span class="slider"></span></span>
+                        </label>
+                        <div class="form-group">
+                            <label for="settingInterval">Minutes between checks</label>
+                            <input type="number" id="settingInterval" min="1" step="1">
+                        </div>
+                        <div class="form-group">
+                            <label for="settingDownloadPath">Download folder for new repositories</label>
+                            <input type="text" id="settingDownloadPath" spellcheck="false">
+                        </div>
+                        <div class="form-group">
+                            <label for="settingAssetRule">Asset rule for new repositories</label>
+                            <textarea id="settingAssetRule" rows="2" spellcheck="false"></textarea>
+                        </div>
+                    </div>
+                    <div class="settings-card">
+                        <h3>Web Access</h3>
+                        <p>Who can open this page, and at which address.</p>
+                        <pre class="web-addresses" id="webAddresses"></pre>
+                        <div class="form-group">
+                            <label for="webPort">Port</label>
+                            <input type="number" id="webPort" min="1" max="65535" step="1">
+                        </div>
+                        <div class="form-group">
+                            <label for="webAccess">Reachable from</label>
+                            <select id="webAccess">
+                                <option value="local">This computer only</option>
+                                <option value="network">Other computers in the network</option>
+                            </select>
+                        </div>
+                        <div class="form-actions">
+                            <button class="btn btn-primary" id="saveWebBtn" type="button">Save</button>
+                            <button class="btn btn-danger" id="turnOffWebBtn" type="button">Turn off web UI</button>
+                        </div>
+                        <p class="hint" id="webError" style="color:var(--red)" role="status"></p>
+                    </div>
                     <div class="settings-card">
                         <h3>GitHub Personal Access Token</h3>
                         <p>Set a PAT to access private repositories and increase rate limits</p>
@@ -206,13 +242,15 @@
                             <button class="btn btn-primary" id="savePatBtn">Save Token</button>
                             <button class="btn btn-danger" id="removePatBtn">Remove Token</button>
                         </div>
-                        <p class="hint">Stored on the server in a file only root can read.</p>
+                        <p class="hint" id="patStorage"></p>
+                        <p class="hint" id="keyringNotice" hidden>The keyring is locked, so GitHub is used without the token. Unlock it in the desktop app.</p>
                     </div>
                     <div class="settings-card">
                         <h3>Application Info</h3>
                         <div class="info-list" id="appInfo">
                             <div class="info-item"><span>Version</span><strong id="infoVersion">-</strong></div>
                             <div class="info-item"><span>Repositories</span><strong id="infoRepoCount">-</strong></div>
+                            <div class="info-item"><span>Mode</span><strong id="infoMode">-</strong></div>
                         </div>
                     </div>
                     <div class="settings-card">
@@ -235,6 +273,15 @@
                             <button class="btn btn-primary" id="saveCrashReportsBtn" type="button">Save</button>
                         </div>
                         <p class="hint" id="crashReportsStatus" role="status" aria-live="polite"></p>
+                    </div>
+                    <div class="settings-card">
+                        <h3>Logs</h3>
+                        <p>What the service does, live. Every line of an operation carries its job ID.</p>
+                        <div class="form-group">
+                            <label for="settingLogsToKeep">Log files to keep (-1 keeps all)</label>
+                            <input type="number" id="settingLogsToKeep" min="-1" step="1">
+                        </div>
+                        <button class="btn btn-primary" id="showLogBtn" type="button">Show log</button>
                     </div>
                     <div class="settings-card">
                         <h3>Maintenance</h3>
@@ -381,6 +428,56 @@
         </div>
     </div>
 
+    <div class="modal" id="promptModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Choose the program</h3>
+            </div>
+            <div class="modal-body">
+                <p class="repo-desc" id="promptText"></p>
+                <div class="form-group">
+                    <label for="promptChoice">File</label>
+                    <select id="promptChoice"></select>
+                </div>
+                <div class="form-group" id="promptPathGroup" hidden>
+                    <label for="promptPath">Path of a file in this folder</label>
+                    <input type="text" id="promptPath" spellcheck="false">
+                </div>
+                <p class="hint">Without a choice the files stay extracted, but the app gets no entry in the application menu.</p>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" id="cancelPrompt" type="button">No program</button>
+                <button class="btn btn-primary" id="confirmPrompt" type="button">Use this file</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="logModal">
+        <div class="modal-content large">
+            <div class="modal-header">
+                <h3>Log</h3>
+                <button class="modal-close" id="closeLogModal" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-row">
+                    <div>
+                        <label for="logLevel">Show</label>
+                        <select id="logLevel">
+                            <option value="info">Everything</option>
+                            <option value="warning">Warnings and errors</option>
+                            <option value="error">Errors</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="logJob">Job</label>
+                        <input type="text" id="logJob" placeholder="All jobs" spellcheck="false">
+                    </div>
+                </div>
+                <div class="log-entries" id="logEntries" tabindex="0"></div>
+            </div>
+        </div>
+    </div>
+
     <div class="activity" id="activityPanel" aria-live="polite">
         <div class="activity-header">
             <span class="spinner" id="activitySpinner"></span>
@@ -396,6 +493,12 @@
             <div class="activity-bar" id="activityBar"></div>
         </div>
         <div class="activity-logs" id="activityLogs"></div>
+        <div class="activity-footer" id="activityFooter" hidden>
+            <span class="activity-failure" id="activityFailure"></span>
+            <button class="btn btn-secondary btn-small" id="activityOpenLog" type="button" hidden>Open log</button>
+            <button class="btn btn-secondary btn-small" id="activityCancel" type="button">Cancel</button>
+        </div>
+        <div class="activity-queue" id="activityQueue" hidden></div>
     </div>
 
     <button class="activity-pill" id="activityReopen" hidden title="Show activity">
