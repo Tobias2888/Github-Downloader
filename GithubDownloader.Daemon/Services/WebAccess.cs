@@ -52,6 +52,11 @@ public sealed class WebAccess
 
     public event Action? Changed;
 
+    public bool IsOpen
+    {
+        get { lock (_lock) return _open is not null; }
+    }
+
     /// <summary>The web UI logs in with Linux accounts, which needs the PAM file that only the Linux packages install.</summary>
     public static string? ReasonUnavailable(string pamService)
     {

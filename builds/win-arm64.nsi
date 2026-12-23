@@ -27,6 +27,7 @@ RequestExecutionLevel admin
 Section "Install"
 
   Call WaitForUpdatingApp
+  Call WaitForPrograms
   SetOutPath "$INSTDIR"
 
   ; copy entire publish directory recursively
@@ -58,6 +59,8 @@ SectionEnd
 
 
 Section "Uninstall"
+
+  Call un.WaitForPrograms
 
   ; remove shortcuts
   Delete "$DESKTOP\${APPNAME}.lnk"

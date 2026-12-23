@@ -78,7 +78,7 @@ public sealed class DaemonLifetime(DaemonOptions options, JobQueue queue, EventH
                     host.StopApplication();
                     return;
                 }
-                if (options.ExitWhenIdleAfter is TimeSpan limit && Volatile.Read(ref _requests) == 0 && events.SubscriberCount == 0
+                if (options.ExitWhenIdleAfter is TimeSpan limit && Volatile.Read(ref _requests) == 0 && events.SubscriberCount == 0 && !web.IsOpen
                     && TimeSpan.FromMilliseconds(Environment.TickCount64 - Volatile.Read(ref _lastUse)) >= limit)
                 {
                     _ = Logger.LogI("No client is connected and no job is running; exiting");

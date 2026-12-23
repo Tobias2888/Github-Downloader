@@ -24,22 +24,18 @@ public sealed class EventsController(EventHub events, IHostApplicationLifetime l
         EventSubscription subscription = events.Subscribe(HttpContext.ClientId(), origin);
         try
         {
+            // Not a wait with a time limit: that would throw, and log, an exception for each interval without events.
+            Task keepAlive = Task.Delay(KeepAliveInterval, ended.Token);
             while (true)
             {
-                using CancellationTokenSource keepAlive = CancellationTokenSource.CreateLinkedTokenSource(ended.Token);
-                keepAlive.CancelAfter(KeepAliveInterval);
-                bool more;
-                try
-                {
-                    more = await subscription.Events.WaitToReadAsync(keepAlive.Token);
-                }
-                catch (OperationCanceledException) when (!ended.IsCancellationRequested)
+                Task<bool> more = subscription.Events.WaitToReadAsync(ended.Token).AsTask();
+                while (await Task.WhenAny(more, keepAlive) != more)
                 {
                     // Writing is the only way to notice that a client is gone.
                     await Response.WriteAsync(": \n\n", ended.Token);
-                    continue;
+                    keepAlive = Task.Delay(KeepAliveInterval, ended.Token);
                 }
-                if (!more) return;
+                if (!await more) return;
                 while (subscription.Events.TryRead(out DaemonEvent? item))
                     await Response.WriteAsync($"event: {item.Name}\ndata: {item.Json}\n\n", ended.Token);
                 await Response.Body.FlushAsync(ended.Token);

@@ -1,0 +1,11 @@
+Package: github-downloader-headless
+Version: @VERSION@
+Section: utils
+Architecture: @ARCH@
+Installed-Size: @SIZE@
+Maintainer: Tobias2888 <github.flashy834@passmail.net>
+Depends: libc6, libgcc-s1, libstdc++6, libicu78 | libicu77 | libicu76 | libicu74 | libicu72 | libicu70 | libicu67, libssl3t64 | libssl3 | libssl1.1, ca-certificates, libpam0g, libsecret-1-0, gnome-keyring
+Conflicts: github-downloader, github-downloader-cli, github-downloader-web
+Replaces: github-downloader, github-downloader-cli, github-downloader-web
+Provides: github-downloader, github-downloader-cli, github-downloader-web
+Description: GitHub Downloader without the desktop app (command line and web UI)

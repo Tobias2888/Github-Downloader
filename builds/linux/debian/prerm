@@ -1,0 +1,2 @@
+
+if [ "$1" = remove ]; then before_remove; fi

@@ -20,13 +20,15 @@ On KDE Plasma, desktop operations (downloads, updates, reinstalls, local install
 
 The CLI also reports updates, reinstalls, and local installs to KDE when a session bus is available. KDE notification support is optional: other desktops, headless sessions, and notification-service failures do not prevent operations from running.
 
-For private repositories or authenticated requests, configure a personal access token in the desktop token manager, web settings, or with `ghd pat set YOUR_TOKEN`. Tokens are stored separately from repository exports: the desktop app and CLI keep them in the system keyring, and the web service keeps it in `github-token` in its data directory, readable only by root. Importing configuration replaces the tracked repositories.
+For private repositories or authenticated requests, configure a personal access token in the desktop token manager, web settings, or with `ghd pat set YOUR_TOKEN`. Tokens are stored separately from repository exports: they are kept in the system keyring, or in server mode in the file `github-token` in the server’s data directory, readable only by root. Importing configuration replaces the tracked repositories.
 
 [Installation](installation.md) · [CLI reference](cli.md) · [Back to README](../README.md)
 
 ## Logs
 
-In **Settings → Logs**, use **Open logs folder** to open the application logs in your file manager. **Limit saved log files** is enabled by default and keeps **30 files**, including the current log. You can choose a different positive file count. Leave the limit off to keep all logs. Changes save automatically; LoggerLib removes older files beyond the limit when the next desktop log is created, usually on the next application start.
+In **Settings → Logs**, use **Open logs folder** to open the application logs in your file manager. **Limit saved log files** is enabled by default and keeps **30 files**, including the current log. You can choose a different positive file count. Leave the limit off to keep all logs. Changes save automatically; LoggerLib removes older files beyond the limit when the next log is created.
+
+Downloads and installations run in the background service, whose log you can watch live in the settings (**Show live log** in the desktop app, **Show log** in the web UI) or with `ghd daemon logs --follow`. Every line of an operation carries its job ID, which is also shown when an operation fails.
 
 ## Crash reports and logs
 

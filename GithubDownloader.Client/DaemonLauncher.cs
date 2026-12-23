@@ -96,7 +96,8 @@ public static class DaemonLauncher
         finally { process?.Dispose(); }
     }
 
-    private static bool HasUserUnit() => OperatingSystem.IsLinux() && !FileManager.HasCustomDataPath
+    // The unit is not for root: a daemon started by each of root's logins would keep the server from using the same data.
+    private static bool HasUserUnit() => OperatingSystem.IsLinux() && !FileManager.HasCustomDataPath && !Environment.IsPrivilegedProcess
         && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR"))
         && UserUnitFolders.Any(folder => File.Exists(Path.Join(folder, ServerMode.UserUnit)));
 

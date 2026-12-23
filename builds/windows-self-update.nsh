@@ -44,6 +44,58 @@ Function WaitForUpdatingApp
   ${EndIf}
 FunctionEnd
 
+;--------------------------------
+; The files of a running program cannot be replaced. The background service ends by itself about a minute after the
+; app was closed, or when the operation it is doing is finished. It is not stopped here, because that could
+; interrupt an operation.
+
+!macro CheckRunning FILE RESULT
+  StrCpy ${RESULT} "0"
+  ${If} ${FileExists} "${FILE}"
+    ClearErrors
+    FileOpen $0 "${FILE}" a
+    ${If} ${Errors}
+      StrCpy ${RESULT} "1"
+    ${Else}
+      FileClose $0
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro DefineWaitForPrograms UN
+Function ${UN}WaitForPrograms
+  ${Do}
+    !insertmacro CheckRunning "$INSTDIR\Github-Downloader.exe" $1
+    ${If} $1 == "0"
+      ${ExitDo}
+    ${EndIf}
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "GitHub Downloader is open. Quit it from its tray menu, then click Retry." IDRETRY +2
+    Abort
+  ${Loop}
+
+  StrCpy $2 0
+  ${Do}
+    !insertmacro CheckRunning "$INSTDIR\daemon\ghd-daemon.exe" $1
+    ${If} $1 == "0"
+      ${ExitDo}
+    ${EndIf}
+    ${If} $2 == 0
+      DetailPrint "Waiting up to 90 seconds for GitHub Downloader's background service to end..."
+    ${EndIf}
+    ${If} $2 >= 90
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "GitHub Downloader's background service is still running, perhaps because it is installing something. Click Retry to wait longer." IDRETRY +2
+      Abort
+      StrCpy $2 0
+    ${EndIf}
+    Sleep 1000
+    IntOp $2 $2 + 1
+  ${Loop}
+FunctionEnd
+!macroend
+
+!insertmacro DefineWaitForPrograms ""
+!insertmacro DefineWaitForPrograms "un."
+
 Function LaunchInstalledApp
   ; Use the desktop shell to open the app with the signed-in user's permissions.
   ExecShell "open" "$WINDIR\explorer.exe" '"$INSTDIR\${EXE}"'

@@ -175,6 +175,21 @@ public sealed class DaemonTests
     }
 
     [Fact]
+    public async Task AnUnusedDaemonStaysWhileTheWebUiIsOn()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        await using DaemonProcess daemon = await new DaemonProcess().StartAsync("--exit-when-idle=2");
+        using HttpClient local = daemon.Client();
+        await SendAsync<WebAccessResponse>(local, HttpMethod.Patch, "api/daemon/web", new UpdateWebAccessRequest(Enabled: true, Port: FreePort()));
+        await Task.Delay(TimeSpan.FromSeconds(3.5));
+        Assert.False(daemon.Process.HasExited);
+
+        await SendAsync<WebAccessResponse>(local, HttpMethod.Patch, "api/daemon/web", new UpdateWebAccessRequest(Enabled: false));
+        await daemon.Process.WaitForExitAsync().WaitAsync(DaemonProcess.Limit);
+        Assert.Contains("No client is connected", daemon.LogText());
+    }
+
+    [Fact]
     public async Task WebAccessOpensMovesAndClosesThePortWithoutARestart()
     {
         if (!OperatingSystem.IsLinux()) return;

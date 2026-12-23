@@ -1,7 +1,0 @@
-Package: github-downloader-cli
-Version: 3.8.3
-Section: utils
-Architecture: arm64
-Maintainer: Tobias2888 <github.flashy834@passmail.net>
-Description: GitHub Downloader cli
-Depends: libsecret-1-0, gnome-keyring

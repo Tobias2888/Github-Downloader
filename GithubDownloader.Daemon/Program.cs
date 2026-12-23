@@ -9,6 +9,7 @@ using GithubDownloader.Daemon.Services;
 using LoggerLib;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using SecretsLib;
 
 namespace GithubDownloader.Daemon;
@@ -184,6 +185,11 @@ public static class Program
         builder.Services.AddSingleton<IPasswordAuthenticator>(new PamAuthenticator(pamService));
         builder.Services.AddSingleton<LoginService>(services => new LoginService(services.GetRequiredService<IPasswordAuthenticator>(),
             allowedGroups, onlyUser: options.ServerMode ? null : Environment.UserName));
+        // The keys that sign the login cookies; by default they would be in a folder of their own in the user's home.
+        string keys = Path.Join(FileManager.AppdataPath, "web-keys");
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(keys);
+        else Directory.CreateDirectory(keys, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        builder.Services.AddDataProtection().SetApplicationName("github-downloader").PersistKeysToFileSystem(new DirectoryInfo(keys));
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
             .AddCookie(cookie =>
             {
