@@ -66,31 +66,72 @@ internal sealed class PackageInstaller(Platform platform, string? rootPassword)
                 FileName = "chmod", ArgumentList = { "+x", destPath },
                 RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false
             }, "AppImage permission update");
-            await RunAppImageCommandAsync(new ProcessStartInfo
-            {
-                FileName = destPath, ArgumentList = { "--appimage-extract" },
-                WorkingDirectory = FileManager.CachePath,
-                RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false
-            }, "AppImage resource extraction");
+            await ExtractAppImageIconAsync(destPath, iconPath);
 
-            string tempIconPath = Path.Combine(FileManager.CachePath, "squashfs-root", ".DirIcon");
-            do
-            {
-                FileInfo fileInfo = new(tempIconPath);
-                if (fileInfo.LinkTarget != null)
-                {
-                    tempIconPath = Path.Join(FileManager.CachePath, "squashfs-root", fileInfo.LinkTarget);
-                }
-            } while (new FileInfo(tempIconPath).LinkTarget != null);
-
-            File.Move(tempIconPath, iconPath, overwrite: true);
-
-            CreateStartMenuEntry(asset with { TempAssetPath = destPath }, iconPath);
+            CreateStartMenuEntry(asset with { TempAssetPath = destPath },
+                File.Exists(iconPath) ? iconPath : "application-x-executable");
             _ = Logger.LogI("AppImage installed");
         }
     }
 
-    private async Task RunAppImageCommandAsync(ProcessStartInfo start, string action)
+    internal static async Task ExtractAppImageIconAsync(string appImagePath, string iconPath)
+    {
+        // Extraction merges into an existing squashfs-root, so every AppImage needs its own directory.
+        string directory = Path.Combine(FileManager.CachePath, "appimage-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            await RunAppImageCommandAsync(new ProcessStartInfo
+            {
+                FileName = appImagePath, ArgumentList = { "--appimage-extract" },
+                WorkingDirectory = directory,
+                RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false
+            }, "AppImage resource extraction");
+
+            string? icon = FindAppImageIcon(Path.Combine(directory, "squashfs-root"));
+            if (icon is null) _ = Logger.LogW("AppImage does not contain a usable icon");
+            else File.Copy(icon, iconPath, overwrite: true);
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); }
+            catch (IOException) { _ = Logger.LogW("Temporary AppImage cleanup failed"); }
+            catch (UnauthorizedAccessException) { _ = Logger.LogW("Temporary AppImage cleanup failed"); }
+        }
+    }
+
+    private static string? FindAppImageIcon(string root)
+    {
+        if (!Directory.Exists(root)) return null;
+        List<string> candidates = [".DirIcon"];
+        foreach (string desktopFile in Directory.GetFiles(root, "*.desktop"))
+        {
+            string? path = ResolveAppImageFile(root, Path.GetFileName(desktopFile));
+            if (path is null) continue;
+            string? iconLine = File.ReadLines(path).FirstOrDefault(line => line.StartsWith("Icon=", StringComparison.Ordinal));
+            if (iconLine is null) continue;
+            string name = iconLine["Icon=".Length..].Trim();
+            if (name.Length > 0) candidates.AddRange([name + ".png", name + ".svg", name]);
+        }
+        return candidates.Select(candidate => ResolveAppImageFile(root, candidate)).FirstOrDefault(path => path is not null);
+    }
+
+    private static string? ResolveAppImageFile(string root, string relativePath)
+    {
+        string prefix = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
+        string path = Path.GetFullPath(Path.Combine(root, relativePath));
+        // Bound the walk so that circular links cannot hang the installation.
+        for (int depth = 0; depth < 40; depth++)
+        {
+            if (!path.StartsWith(prefix, StringComparison.Ordinal)) return null;
+            string? target = new FileInfo(path).LinkTarget;
+            if (target is null) return File.Exists(path) ? path : null;
+            path = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!, target));
+        }
+        return null;
+    }
+
+    private static async Task RunAppImageCommandAsync(ProcessStartInfo start, string action)
     {
         _ = Logger.LogI($"{action} started");
         using Process process = new() { StartInfo = start };
