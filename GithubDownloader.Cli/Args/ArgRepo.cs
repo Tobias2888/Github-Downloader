@@ -1,27 +1,26 @@
-using GithubDownloader.Core.Configuration;
 using GithubDownloader.Core;
+using GithubDownloader.Core.Contracts;
 using GithubDownloader.Core.Models;
 
 namespace GithubDownloader.Cli.Args;
 
 public static class ArgRepo
 {
-    /// <param name="save">Persists the repositories; replaceable so tests do not write the user's configuration.</param>
-    internal static int Execute(string[] args, TextWriter output, TextWriter error, Action? save = null)
+    /// <param name="change">Changes settings of a repository and returns its new state.</param>
+    internal static async Task<int> ExecuteAsync(string[] args, IReadOnlyList<Repo> repos, Func<Repo, UpdateRepoRequest, Task<Repo>> change,
+        TextWriter output, TextWriter error)
     {
-        save ??= FileManager.SaveRepos;
-
         if (args.Length <= 1)
         {
             return CliArgs.MissingArgument("repo (repo id)", error);
         }
 
-        if (!CliArgs.TryParseRepoId(args[1], error, out int repoId))
+        if (!CliArgs.TryParseRepoId(args[1], repos, error, out int repoId))
         {
             return CliArgs.Usage;
         }
 
-        Repo repo = UpdateManager.Repos[repoId];
+        Repo repo = repos[repoId];
 
         if (args.Length <= 2)
         {
@@ -54,9 +53,7 @@ public static class ArgRepo
                     return CliArgs.Usage;
                 }
 
-                repo.AssetRule = "";
-                repo.DownloadAssetIndex = assetId;
-                save();
+                await change(repo, new UpdateRepoRequest(DownloadAssetIndex: assetId, AssetRule: ""));
                 return CliArgs.Success;
             }
 
@@ -66,15 +63,13 @@ public static class ArgRepo
                     return CliArgs.MissingArgument($"repo {repoId} set-asset-rule \"*linux*x64*.AppImage\"", error);
                 }
 
-                repo.AssetRule = args[3];
-                save();
+                repo = await change(repo, new UpdateRepoRequest(AssetRule: args[3]));
                 output.WriteLine(repo.AssetSelectionStatus);
                 foreach (string match in repo.AssetRuleMatches) output.WriteLine($"  {match}");
                 return CliArgs.Success;
 
             case "clear-asset-rule":
-                repo.AssetRule = "";
-                save();
+                repo = await change(repo, new UpdateRepoRequest(AssetRule: ""));
                 output.WriteLine(repo.AssetSelectionStatus);
                 return CliArgs.Success;
 
@@ -84,8 +79,7 @@ public static class ArgRepo
                     return CliArgs.MissingArgument($"repo {repoId} set-channel stable|prerelease", error);
                 }
 
-                repo.IncludePrereleases = args[3] == "prerelease";
-                save();
+                repo = await change(repo, new UpdateRepoRequest(IncludePrereleases: args[3] == "prerelease"));
                 output.WriteLine($"Channel: {repo.ReleaseChannel}. Run check to refresh releases; use update to install.");
                 return CliArgs.Success;
 
@@ -104,8 +98,7 @@ public static class ArgRepo
                     return CliArgs.Usage;
                 }
 
-                repo.TargetTag = version;
-                save();
+                await change(repo, new UpdateRepoRequest(TargetTag: version));
                 return CliArgs.Success;
             }
 
@@ -124,8 +117,7 @@ public static class ArgRepo
                     return CliArgs.Failure;
                 }
 
-                repo.DownloadPath = downloadPath;
-                save();
+                await change(repo, new UpdateRepoRequest(DownloadPath: downloadPath));
                 return CliArgs.Success;
             }
 

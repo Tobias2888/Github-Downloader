@@ -12,6 +12,7 @@
 
     <ItemGroup>
       <InternalsVisibleTo Include="GithubDownloader.Tests" />
+      <ProjectReference Include="..\GithubDownloader.Client\GithubDownloader.Client.csproj" />
       <ProjectReference Include="..\GithubDownloader.Core\GithubDownloader.Core.csproj" />
     </ItemGroup>
 

@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="GithubDownloader.Cli/GithubDownloader.Cli.csproj" />
+  <Project Path="GithubDownloader.Client/GithubDownloader.Client.csproj" />
   <Project Path="GithubDownloader.Core/GithubDownloader.Core.csproj" />
   <Project Path="GithubDownloader.Desktop/GithubDownloader.Desktop.csproj" />
   <Project Path="GithubDownloader.Daemon/GithubDownloader.Daemon.csproj" />

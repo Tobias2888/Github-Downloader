@@ -25,7 +25,6 @@ public sealed class KdeOperationNotification
     private KdeOperationNotification(string title, Func<Task<INotificationJob>> connect)
     {
         _title = title;
-        UpdateManager.RepositoryStarted += OnRepositoryStarted;
         _worker = Task.Run(async () =>
         {
             try
@@ -48,14 +47,11 @@ public sealed class KdeOperationNotification
                 _ = Logger.LogD($"KDE progress unavailable ({exception.GetType().Name})");
                 return _completionReported;
             }
-            finally
-            {
-                UpdateManager.RepositoryStarted -= OnRepositoryStarted;
-            }
         });
     }
 
-    private void OnRepositoryStarted(string name)
+    /// <summary>Adds the repository that is being worked on to the title.</summary>
+    public void SetRepository(string? name)
     {
         if (!string.IsNullOrWhiteSpace(name)) _repository = name;
     }

@@ -1,11 +1,10 @@
-using GithubDownloader.Core;
 using GithubDownloader.Core.Models;
 
 namespace GithubDownloader.Cli.Args;
 
 public static class ArgList
 {
-    internal static int Execute(string[] args, TextWriter output, TextWriter error)
+    internal static int Execute(string[] args, IReadOnlyList<Repo> repos, TextWriter output, TextWriter error)
     {
         if (args.Length <= 1)
         {
@@ -15,9 +14,9 @@ public static class ArgList
         switch (args[1])
         {
             case "repos":
-                for (int i = 0; i < UpdateManager.Repos.Count; i++)
+                for (int i = 0; i < repos.Count; i++)
                 {
-                    output.WriteLine($"{i} - {UpdateManager.Repos[i]}");
+                    output.WriteLine($"{i} - {repos[i]}");
                 }
 
                 return CliArgs.Success;
@@ -29,12 +28,12 @@ public static class ArgList
                     return CliArgs.MissingArgument("list assets (repo id)", error);
                 }
 
-                if (!CliArgs.TryParseRepoId(args[2], error, out int repoId))
+                if (!CliArgs.TryParseRepoId(args[2], repos, error, out int repoId))
                 {
                     return CliArgs.Usage;
                 }
 
-                Repo repo = UpdateManager.Repos[repoId];
+                Repo repo = repos[repoId];
                 for (int i = 0; i < repo.AssetNames.Count; i++)
                 {
                     bool selected = i == repo.DownloadAssetIndex;
@@ -51,12 +50,12 @@ public static class ArgList
                     return CliArgs.MissingArgument("list versions (repo id)", error);
                 }
 
-                if (!CliArgs.TryParseRepoId(args[2], error, out int repoId))
+                if (!CliArgs.TryParseRepoId(args[2], repos, error, out int repoId))
                 {
                     return CliArgs.Usage;
                 }
 
-                Repo repo = UpdateManager.Repos[repoId];
+                Repo repo = repos[repoId];
                 for (int i = repo.Tags.Count - 1; i >= 0; i--)
                 {
                     string curTag = repo.Tags[i];

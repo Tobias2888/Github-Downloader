@@ -31,25 +31,44 @@ internal sealed class DaemonProcess : IAsyncDisposable
         File.WriteAllText(Path.Combine(Data, "crash-reporting.json"), "{\"Level\":\"Off\"}");
     }
 
+    /// <summary>Runs the command line program, which starts a daemon itself if none is running.</summary>
+    public async Task<(int ExitCode, string Output, string Error)> RunCliAsync(params string[] args)
+    {
+        using Process process = StartProgram("ghd.dll", args);
+        process.StandardInput.Close();
+        Task<string> output = process.StandardOutput.ReadToEndAsync();
+        Task<string> error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync().WaitAsync(Limit);
+        // Fails if the daemon it started keeps the output open.
+        return (process.ExitCode, await output.WaitAsync(Limit), await error.WaitAsync(Limit));
+    }
+
     public Process Launch(params string[] args)
     {
-        ProcessStartInfo start = new("dotnet", [Path.Combine(AppContext.BaseDirectory, "ghd-daemon.dll"), .. args])
-        {
-            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false
-        };
+        Process process = StartProgram("ghd-daemon.dll", args);
+        process.OutputDataReceived += Record;
+        process.ErrorDataReceived += Record;
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        return process;
+    }
+
+    public Process StartProgram(string name, params string[] args) =>
+        StartProgram(new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, name), .. args]));
+
+    /// <summary>Starts a program with this data folder.</summary>
+    public Process StartProgram(ProcessStartInfo start)
+    {
+        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+        start.UseShellExecute = false;
         start.Environment["GITHUB_DOWNLOADER_DATA_DIR"] = Data;
         start.Environment["HOME"] = Path.Combine(Root, "home");
         // A login service that exists everywhere; no test ever checks a password with it.
         start.Environment["Authentication__PamService"] = "other";
         // Keeps the user's keyring out of reach.
         start.Environment["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/nonexistent";
-        foreach (string name in new[] { "INVOCATION_ID", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME" }) start.Environment.Remove(name);
-        Process process = Process.Start(start)!;
-        process.OutputDataReceived += Record;
-        process.ErrorDataReceived += Record;
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        return process;
+        foreach (string variable in new[] { "INVOCATION_ID", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME" }) start.Environment.Remove(variable);
+        return Process.Start(start)!;
     }
 
     private void Record(object sender, DataReceivedEventArgs line)
@@ -124,6 +143,14 @@ internal sealed class DaemonProcess : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (_process is null && File.Exists(Socket))
+        {
+            // Started by the command line program.
+            using HttpClient client = Client();
+            using (HttpResponseMessage _ = await client.PostAsync("api/daemon/stop", null)) { }
+            Stopwatch time = Stopwatch.StartNew();
+            while (File.Exists(Socket) && time.Elapsed < Limit) await Task.Delay(50);
+        }
         if (_process is { HasExited: false }) _process.Kill();
         if (_process is not null) await _process.WaitForExitAsync().WaitAsync(Limit);
         _process?.Dispose();

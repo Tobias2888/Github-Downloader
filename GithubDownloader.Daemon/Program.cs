@@ -22,6 +22,9 @@ public static class Program
     [DllImport("libc")]
     private static extern uint geteuid();
 
+    [DllImport("libc")]
+    private static extern int setsid();
+
     public static async Task<int> Main(string[] args)
     {
         try
@@ -47,6 +50,9 @@ public static class Program
     {
         if (options.ServerMode && (OperatingSystem.IsWindows() || geteuid() != 0))
             throw new ArgumentException("Server mode only runs as root on Linux. Use: sudo ghd daemon mode server");
+
+        // Started by a client: Ctrl+C in its terminal, or closing it, must not end the daemon.
+        if (options.ExitWhenIdleAfter is not null && !OperatingSystem.IsWindows()) _ = setsid();
 
         // Before anything else, so that a second daemon neither starts a log file nor clears the cache.
         using SingleInstanceLock? instance = SingleInstanceLock.TryAcquire(FileManager.AppdataPath);
@@ -78,6 +84,8 @@ public static class Program
         await using WebApplication app = Build(options, settings, socketPath);
         await app.StartAsync();
         DaemonListeners.Protect(socketPath);
+        JobQueue queue = app.Services.GetRequiredService<JobQueue>();
+        UpdateManager.RepositoryStarted += queue.SetCurrentItem;
         if (installing) app.Services.GetRequiredService<JobService>().RecoverInstallation();
         _ = Logger.LogI($"Daemon {AppInfo.Version} started ({options.ModeName} mode, {socketPath ?? "pipe"})");
 

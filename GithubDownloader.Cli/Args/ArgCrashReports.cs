@@ -72,14 +72,15 @@ internal static class ArgCrashReports
     /// Asks once what may be sent. Never asks when input or output is redirected, so scripts are not blocked;
     /// the question then stays open for the next interactive run.
     /// </summary>
-    internal static void AskForConsentIfNeeded(bool redirected, TextReader input, TextWriter output)
+    /// <returns>Whether a choice was saved.</returns>
+    internal static bool AskForConsentIfNeeded(bool redirected, TextReader input, TextWriter output)
     {
-        if (redirected || CrashReporting.LoadLevel() is not null) return;
+        if (redirected || CrashReporting.LoadLevel() is not null) return false;
 
         output.WriteLine(CrashReporting.ConsentDetails.Replace("in the settings", $"with {AppInfo.CliName} crash-reports"));
         output.Write($"{CrashReporting.ConsentQuestion} [n]othing, [c]rash reports, crash reports and [l]ogs [N/c/l] ");
         string? answer = input.ReadLine();
-        if (answer is null) return;
+        if (answer is null) return false;
 
         DiagnosticsLevel level = answer.Trim().ToLowerInvariant() switch
         {
@@ -91,11 +92,13 @@ internal static class ArgCrashReports
         {
             CrashReporting.SetLevel(level);
             output.WriteLine(level == DiagnosticsLevel.Off ? "Nothing will be sent." : $"Thank you. {Describe(DiagnosticsSettings.Load())}");
+            output.WriteLine();
+            return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             _ = Logger.LogE($"Saving crash reporting choice failed ({exception.GetType().Name})");
+            return false;
         }
-        output.WriteLine();
     }
 }

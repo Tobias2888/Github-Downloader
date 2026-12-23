@@ -230,7 +230,8 @@ public record OperationProgressResponse(
     bool? Success,
     string? Error,
     List<OperationLogEntry> Logs,
-    GithubDownloader.Core.Downloads.DownloadProgress? Transfer = null
+    GithubDownloader.Core.Downloads.DownloadProgress? Transfer = null,
+    string? CurrentItem = null
 );
 
 public record LoginRequest(

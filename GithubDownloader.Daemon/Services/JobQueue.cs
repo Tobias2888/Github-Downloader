@@ -225,6 +225,16 @@ public sealed class JobQueue : IAsyncDisposable
         return waiting?.TrySetResult(answer) == true;
     }
 
+    /// <summary>Shows which repository the running job works on.</summary>
+    public void SetCurrentItem(string name)
+    {
+        Job? job;
+        lock (_lock) job = _jobs.FirstOrDefault(other => other.State == JobState.Running);
+        if (job is null) return;
+        job.Tracker.SetCurrentItem(name);
+        NotifyChanged(job);
+    }
+
     public void ClientConnected(string clientId)
     {
         lock (_lock) _clients[clientId] = _clients.GetValueOrDefault(clientId) + 1;
@@ -342,10 +352,13 @@ public sealed class JobQueue : IAsyncDisposable
         }
         catch (Exception exception)
         {
-            CrashReporting.Capture(exception);
+            // These are thrown for wrong input, with a message for the user; everything else may be a bug.
+            bool expected = exception is ArgumentException or InvalidDataException or PlatformNotSupportedException;
+            if (!expected) CrashReporting.Capture(exception);
             _ = Logger.LogE($"{job.Request.Kind} failed: {exception}");
             state = JobState.Failed;
-            error = context.Error ?? $"The operation failed ({exception.GetType().Name}).";
+            error = context.Error ?? (expected || exception is IOException or UnauthorizedAccessException or InvalidOperationException
+                ? exception.Message : $"The operation failed ({exception.GetType().Name}).");
         }
 
         job.Tracker.Finish(state == JobState.Succeeded, state == JobState.Cancelled ? "Cancelled" : error);

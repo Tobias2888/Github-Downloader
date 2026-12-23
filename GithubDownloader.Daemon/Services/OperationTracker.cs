@@ -28,6 +28,7 @@ public sealed class OperationTracker
     private DateTime? _finishedAt;
     private bool? _success;
     private string? _error;
+    private string? _currentItem;
 
     public void Start(string title, int totalItems)
     {
@@ -48,6 +49,7 @@ public sealed class OperationTracker
             _finishedAt = null;
             _success = null;
             _error = null;
+            _currentItem = null;
             AddLogUnsafe(title);
         }
     }
@@ -64,6 +66,12 @@ public sealed class OperationTracker
             if (message == "Installing Updates...") _installing = true;
             AddLogUnsafe(message, level);
         }
+    }
+
+    /// <summary>Names the repository that is being worked on.</summary>
+    public void SetCurrentItem(string name)
+    {
+        lock (_lock) _currentItem = name;
     }
 
     /// <summary>Restarts the item count, for example when installing follows an update check.</summary>
@@ -206,7 +214,8 @@ public sealed class OperationTracker
                 _success,
                 _error,
                 _logs.Where(entry => entry.Sequence > afterSequence).ToList(),
-                _transfer
+                _transfer,
+                _currentItem
             );
         }
     }
