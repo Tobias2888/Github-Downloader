@@ -30,8 +30,8 @@ public class SettingsViewModel : ViewModelBase
     {
         _mainViewModel = ((App)Application.Current!).MainViewModel;
         _settings = _mainViewModel.AppSettings;
-        _localInstallerRetentionMode = _settings.LocalInstallerVersionsToKeep.HasValue ? 0 : 1;
-        _localInstallerVersionsToKeep = _settings.LocalInstallerVersionsToKeep ?? LocalInstallerRetention.DefaultVersionsToKeep;
+        _localInstallerRetentionMode = _settings.Shared.LocalInstallerVersionsToKeep.HasValue ? 0 : 1;
+        _localInstallerVersionsToKeep = _settings.Shared.LocalInstallerVersionsToKeep ?? LocalInstallerRetention.DefaultVersionsToKeep;
     }
 
     public int LocalInstallerRetentionMode
@@ -72,7 +72,7 @@ public class SettingsViewModel : ViewModelBase
     }
 
     public bool IsReducingLocalInstallerRetention => LimitLocalInstallerVersions
-        && (!_settings.LocalInstallerVersionsToKeep.HasValue || LocalInstallerVersionsToKeep < _settings.LocalInstallerVersionsToKeep.Value);
+        && (!_settings.Shared.LocalInstallerVersionsToKeep.HasValue || LocalInstallerVersionsToKeep < _settings.Shared.LocalInstallerVersionsToKeep.Value);
 
     public bool ShowLocalInstallerRetentionConfirmation
     {
@@ -104,10 +104,10 @@ public class SettingsViewModel : ViewModelBase
         ShowLocalInstallerRetentionConfirmation = false;
         try
         {
-            _settings.LocalInstallerVersionsToKeep = LimitLocalInstallerVersions ? LocalInstallerVersionsToKeep : null;
-            _settings.Save();
+            _settings.Shared.LocalInstallerVersionsToKeep = LimitLocalInstallerVersions ? LocalInstallerVersionsToKeep : null;
+            _settings.Shared.Save();
             OnPropertyChanged(nameof(IsReducingLocalInstallerRetention));
-            LocalApps.Store.ApplyInstallerRetention(_settings.LocalInstallerVersionsToKeep);
+            LocalApps.Store.ApplyInstallerRetention(_settings.Shared.LocalInstallerVersionsToKeep);
             LocalInstallerRetentionStatus = "Saved. The limit applies to existing and future installers.";
             _ = Logger.LogI("Setting changed: LocalInstallerVersionsToKeep");
         }
@@ -122,11 +122,11 @@ public class SettingsViewModel : ViewModelBase
 
     public bool LimitSavedLogs
     {
-        get => _settings.LogsToKeep != -1;
+        get => _settings.Shared.LogsToKeep != -1;
         set
         {
             if (LimitSavedLogs == value) return;
-            _settings.LogsToKeep = value ? 30 : -1;
+            _settings.Shared.LogsToKeep = value ? 30 : -1;
             SaveLogRetention();
             OnPropertyChanged();
             OnPropertyChanged(nameof(LogsToKeep));
@@ -135,11 +135,11 @@ public class SettingsViewModel : ViewModelBase
 
     public int LogsToKeep
     {
-        get => LimitSavedLogs ? _settings.LogsToKeep : 30;
+        get => LimitSavedLogs ? _settings.Shared.LogsToKeep : 30;
         set
         {
-            if (value < 1 || !LimitSavedLogs || _settings.LogsToKeep == value) return;
-            _settings.LogsToKeep = value;
+            if (value < 1 || !LimitSavedLogs || _settings.Shared.LogsToKeep == value) return;
+            _settings.Shared.LogsToKeep = value;
             SaveLogRetention();
             OnPropertyChanged();
         }
@@ -147,8 +147,8 @@ public class SettingsViewModel : ViewModelBase
 
     private void SaveLogRetention()
     {
-        _settings.Save();
-        Logger.KeepLogs = _settings.LogsToKeep;
+        _settings.Shared.Save();
+        Logger.KeepLogs = _settings.Shared.LogsToKeep;
         _ = Logger.LogI("Setting changed: LogsToKeep");
     }
 
@@ -372,14 +372,14 @@ public class SettingsViewModel : ViewModelBase
 
     public bool AutoCheckForUpdates
     {
-        get => _settings.AutoCheckForUpdates;
+        get => _settings.Shared.AutoCheckForUpdates;
         set
         {
-            if (_settings.AutoCheckForUpdates == value) return;
+            if (_settings.Shared.AutoCheckForUpdates == value) return;
             _ = Logger.LogI("Setting changed: AutoCheckForUpdates");
-            _settings.AutoCheckForUpdates = value;
+            _settings.Shared.AutoCheckForUpdates = value;
             OnPropertyChanged();
-            _settings.Save();
+            _settings.Shared.Save();
             
             if (value)
                 _mainViewModel.AutoCheckForUpdatesTimer.Start();
@@ -390,42 +390,42 @@ public class SettingsViewModel : ViewModelBase
 
     public int CheckForUpdatesInterval
     {
-        get => _settings.CheckForUpdatesInterval;
+        get => _settings.Shared.CheckForUpdatesInterval;
         set
         {
-            if (_settings.CheckForUpdatesInterval == value) return;
+            if (_settings.Shared.CheckForUpdatesInterval == value) return;
             _ = Logger.LogI("Setting changed: CheckForUpdatesInterval");
-            _settings.CheckForUpdatesInterval = value;
+            _settings.Shared.CheckForUpdatesInterval = value;
             OnPropertyChanged();
-            _settings.Save();
+            _settings.Shared.Save();
             _mainViewModel.AutoCheckForUpdatesTimer.Interval = TimeSpan.FromMinutes(value);
         }
     }
 
     public string GlobalDownloadPath
     {
-        get => _settings.GlobalDownloadPath;
+        get => _settings.Shared.GlobalDownloadPath;
         set
         {
-            if (_settings.GlobalDownloadPath == value) return;
+            if (_settings.Shared.GlobalDownloadPath == value) return;
             _ = Logger.LogI("Setting changed: GlobalDownloadPath");
-            _settings.GlobalDownloadPath = value;
+            _settings.Shared.GlobalDownloadPath = value;
             OnPropertyChanged();
-            _settings.Save();
+            _settings.Shared.Save();
         }
     }
 
     public string DefaultAssetRule
     {
-        get => _settings.DefaultAssetRule;
+        get => _settings.Shared.DefaultAssetRule;
         set
         {
             string rule = value ?? "";
-            if (_settings.DefaultAssetRule == rule) return;
+            if (_settings.Shared.DefaultAssetRule == rule) return;
             _ = Logger.LogI("Setting changed: DefaultAssetRule");
-            _settings.DefaultAssetRule = rule;
+            _settings.Shared.DefaultAssetRule = rule;
             OnPropertyChanged();
-            _settings.Save();
+            _settings.Shared.Save();
         }
     }
 
@@ -486,6 +486,7 @@ public class SettingsViewModel : ViewModelBase
             });
             if (file is null) return;
             _settings.Save();
+            _settings.Shared.Save();
             FileManager.SaveRepos();
             await Task.Run(() => ConfigurationArchive.Export(file.Path.LocalPath, mode.Value, FileManager.AppdataPath));
             ConfigurationStatus = "Configuration exported.";
@@ -525,23 +526,18 @@ public class SettingsViewModel : ViewModelBase
             {
                 await Task.Run(() => ConfigurationArchive.Import(path, FileManager.AppdataPath, json =>
                 {
-                    AppSettings imported = JsonSerializer.Deserialize<AppSettings>(json)
-                        ?? throw new InvalidDataException("Invalid application settings.");
-                    if (imported.CheckForUpdatesInterval <= 0)
-                        throw new InvalidDataException("Invalid update interval.");
-                    if (imported.LocalInstallerVersionsToKeep < 0)
-                        throw new InvalidDataException("Invalid installer retention setting.");
+                    _ = JsonSerializer.Deserialize<AppSettings>(json) ?? throw new InvalidDataException("Invalid application settings.");
                 }));
                 await FileManager.LoadRepos(refreshDetails: false);
                 _settings = AppSettings.Load();
                 _mainViewModel.AppSettings = _settings;
-                _mainViewModel.AutoCheckForUpdatesTimer.Interval = TimeSpan.FromMinutes(_settings.CheckForUpdatesInterval);
-                if (_settings.AutoCheckForUpdates) _mainViewModel.AutoCheckForUpdatesTimer.Start();
+                _mainViewModel.AutoCheckForUpdatesTimer.Interval = TimeSpan.FromMinutes(_settings.Shared.CheckForUpdatesInterval);
+                if (_settings.Shared.AutoCheckForUpdates) _mainViewModel.AutoCheckForUpdatesTimer.Start();
                 else _mainViewModel.AutoCheckForUpdatesTimer.Stop();
                 ShowLocalInstallerRetentionConfirmation = false;
                 LocalInstallerRetentionStatus = "";
-                _localInstallerRetentionMode = _settings.LocalInstallerVersionsToKeep.HasValue ? 0 : 1;
-                _localInstallerVersionsToKeep = _settings.LocalInstallerVersionsToKeep ?? LocalInstallerRetention.DefaultVersionsToKeep;
+                _localInstallerRetentionMode = _settings.Shared.LocalInstallerVersionsToKeep.HasValue ? 0 : 1;
+                _localInstallerVersionsToKeep = _settings.Shared.LocalInstallerVersionsToKeep ?? LocalInstallerRetention.DefaultVersionsToKeep;
                 OnPropertyChanged(string.Empty);
             }
             ConfigurationStatus = "Configuration imported.";

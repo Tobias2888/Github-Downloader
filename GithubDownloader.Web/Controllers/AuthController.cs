@@ -1,5 +1,5 @@
 using System.Security.Claims;
-using GithubDownloader.Web.DTOs;
+using GithubDownloader.Core.Contracts;
 using GithubDownloader.Web.Services;
 using LoggerLib;
 using Microsoft.AspNetCore.Authentication;

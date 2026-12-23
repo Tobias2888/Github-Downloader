@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
-using GithubDownloader.Web.DTOs;
+using GithubDownloader.Core.Contracts;
 using GithubDownloader.Web.Services;
 
 namespace GithubDownloader.Web.Controllers;

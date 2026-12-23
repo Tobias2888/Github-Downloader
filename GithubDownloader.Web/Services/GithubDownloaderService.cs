@@ -9,7 +9,7 @@ using GithubDownloader.Core;
 using GithubDownloader.Core.Models;
 using GithubDownloader.Core.Enums;
 using LoggerLib;
-using DTOs = GithubDownloader.Web.DTOs;
+using DTOs = GithubDownloader.Core.Contracts;
 
 namespace GithubDownloader.Web.Services;
 

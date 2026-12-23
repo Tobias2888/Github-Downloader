@@ -1,3 +1,4 @@
+using GithubDownloader.Core.Configuration;
 using System.Text.Json;
 using GithubDownloader.Desktop.Models;
 using GithubDownloader.Desktop.Services;
@@ -48,9 +49,12 @@ public class NotificationTests
     public void SettingsRoundTripAndOldFilesGetDefaults()
     {
         AppSettings oldSettings = JsonSerializer.Deserialize<AppSettings>("{\"AutoCheckForUpdates\":false}")!;
-        Assert.Equal(30, oldSettings.LogsToKeep);
-        Assert.Equal(-1, JsonSerializer.Deserialize<AppSettings>("{\"LogsToKeep\":-1}")!.LogsToKeep);
-        oldSettings.LogsToKeep = 7;
+        SharedSettings oldShared = JsonSerializer.Deserialize<SharedSettings>("{\"AutoCheckForUpdates\":false}")!;
+        Assert.False(oldShared.AutoCheckForUpdates);
+        Assert.Equal(30, oldShared.LogsToKeep);
+        Assert.Equal(-1, JsonSerializer.Deserialize<SharedSettings>("{\"LogsToKeep\":-1}")!.LogsToKeep);
+        oldShared.LogsToKeep = 7;
+        Assert.Equal(7, JsonSerializer.Deserialize<SharedSettings>(JsonSerializer.Serialize(oldShared))!.LogsToKeep);
         Assert.True(oldSettings.Notifications.Enabled);
         Assert.True(oldSettings.Notifications.KdeProgress);
         Assert.False(oldSettings.Notifications.LimitToTimeWindow);
@@ -63,7 +67,6 @@ public class NotificationTests
             LimitToTimeWindow = true, StartTime = TimeSpan.FromHours(23), EndTime = TimeSpan.FromHours(6)
         };
         AppSettings reloaded = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(oldSettings))!;
-        Assert.Equal(7, reloaded.LogsToKeep);
         Assert.True(reloaded.Notifications.RepeatUpdateNotifications);
         Assert.Equal(15, reloaded.Notifications.UpdateReminderIntervalMinutes);
         Assert.False(reloaded.Notifications.Enabled);

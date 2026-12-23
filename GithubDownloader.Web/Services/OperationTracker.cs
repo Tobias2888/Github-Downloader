@@ -1,6 +1,6 @@
 using GithubDownloader.Core.Operations;
 using GithubDownloader.Core.Downloads;
-using GithubDownloader.Web.DTOs;
+using GithubDownloader.Core.Contracts;
 using LoggerLib;
 using OperationProgress = GithubDownloader.Core.Operations.OperationProgress;
 using DownloadProgress = GithubDownloader.Core.Downloads.DownloadProgress;

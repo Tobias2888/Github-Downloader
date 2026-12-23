@@ -29,6 +29,7 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
         Func<IReadOnlyList<Asset>, Task<bool>>? installDebianAssets = null, CancellationToken cancellationToken = default,
         Func<string, IReadOnlyList<string>, Task<string?>>? selectArchiveExecutable = null, Action<OperationProgress>? operationProgress = null)
     {
+        using IDisposable running = RunningOperations.Begin();
         Repo[] snapshot = WindowsSelfUpdate.OrderRepositories(repos, downloadOnly);
         using HistoryScope batch = _history.Begin(downloadOnly ? HistoryAction.Download
             : force ? HistoryAction.Reinstall : HistoryAction.Update, isBatch: true);
@@ -174,6 +175,7 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
         Action<DownloadProgress>? transferProgress = null, CancellationToken cancellationToken = default,
         Func<string, IReadOnlyList<string>, Task<string?>>? selectArchiveExecutable = null, Action<OperationProgress>? operationProgress = null)
     {
+        using IDisposable running = RunningOperations.Begin();
         using HistoryScope operation = _history.Begin(downloadOnly ? HistoryAction.Download
             : force ? HistoryAction.Reinstall : HistoryAction.Update, repo, batchId, batchId: batchId);
         if (respectExclusion && repo.ExcludedFromDownloadAll || !force
@@ -235,6 +237,7 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
         ArchiveAppLauncher? archiveLauncher = null, Action<OperationProgress>? operationProgress = null,
         InstallationManager? installations = null)
     {
+        using IDisposable running = RunningOperations.Begin();
         bool extract = !downloadOnly && asset.Repo.AutoExtract && ArchiveExtractor.IsSupportedArchive(asset.TempAssetPath);
         bool install = !downloadOnly && PackageInstaller.IsInstallerAsset(asset.TempAssetPath);
         InstallationKind? newKind = !downloadOnly && asset.LocalSourcePath is null

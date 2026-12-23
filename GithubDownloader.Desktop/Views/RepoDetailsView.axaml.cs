@@ -209,7 +209,7 @@ public partial class RepoDetailsView : UserControl
     private void ResetAssetRule_OnClick(object? sender, RoutedEventArgs e)
     {
         if (_repoDetailsViewModel.Repo is not Repo repo) return;
-        repo.AssetRule = _mainViewModel.AppSettings.DefaultAssetRule;
+        repo.AssetRule = _mainViewModel.AppSettings.Shared.DefaultAssetRule;
         FileManager.SaveRepos();
     }
 

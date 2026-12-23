@@ -298,7 +298,7 @@ public partial class App : Application
             await Logger.LogE($"Application settings load failed ({exception.GetType().Name})");
             throw;
         }
-        Logger.KeepLogs = MainViewModel.AppSettings.LogsToKeep;
+        Logger.KeepLogs = MainViewModel.AppSettings.Shared.LogsToKeep;
         await Logger.CreateFileAsync();
         _ = Logger.LogI("Application settings loaded");
         CrashReporting.Initialize("desktop");
@@ -314,7 +314,7 @@ public partial class App : Application
                 FileManager.SaveRepos();
             });
 
-        MainViewModel.AutoCheckForUpdatesTimer.Interval = TimeSpan.FromMinutes(MainViewModel.AppSettings.CheckForUpdatesInterval);
+        MainViewModel.AutoCheckForUpdatesTimer.Interval = TimeSpan.FromMinutes(MainViewModel.AppSettings.Shared.CheckForUpdatesInterval);
         MainViewModel.AutoCheckForUpdatesTimer.Tick += async (_, _) =>
         {
             if (MainWindow?.IsVisible == true)
@@ -330,7 +330,7 @@ public partial class App : Application
             FileManager.SaveRepos();
             await Notifications.NotifyUpdatesAvailableAsync(UpdateManager.Repos);
         };
-        if (MainViewModel.AppSettings.AutoCheckForUpdates)
+        if (MainViewModel.AppSettings.Shared.AutoCheckForUpdates)
             MainViewModel.AutoCheckForUpdatesTimer.Start();
 
         _notificationTimer.Tick += async (_, _) =>

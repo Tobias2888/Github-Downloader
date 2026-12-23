@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Text.Json;
 using FileLib;
 using GithubDownloader.Core.Models;
+using GithubDownloader.Core.Operations;
 using LoggerLib;
 
 namespace GithubDownloader.Core.Configuration;
@@ -84,6 +85,7 @@ public static class FileManager
 
     private static void ClearCache()
     {
+        RunningOperations.ThrowIfAny();
         _ = Logger.LogD("Clearing cache");
 
         foreach (string file in Directory.GetFiles(CachePath))
@@ -130,6 +132,7 @@ public static class FileManager
                 return;
             }
 
+            RunningOperations.ThrowIfAny();
             File.Copy(sourceFile, Path.Join(AppdataPath, "repos.json"), true);
             await LoadRepos(refreshDetails);
 

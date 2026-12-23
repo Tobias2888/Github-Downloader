@@ -2,7 +2,7 @@ using GithubDownloader.Core.Operations;
 using GithubDownloader.Core.Downloads;
 using System.Text.Json;
 using GithubDownloader.Desktop.ViewModels;
-using GithubDownloader.Web.DTOs;
+using GithubDownloader.Core.Contracts;
 using GithubDownloader.Web.Services;
 using Xunit;
 using TransferProgress = GithubDownloader.Core.Downloads.DownloadProgress;

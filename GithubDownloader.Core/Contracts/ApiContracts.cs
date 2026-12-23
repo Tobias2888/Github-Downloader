@@ -1,7 +1,7 @@
 using GithubDownloader.Core.Downloads;
 using System.ComponentModel.DataAnnotations;
 
-namespace GithubDownloader.Web.DTOs;
+namespace GithubDownloader.Core.Contracts;
 
 public record AddRepoRequest(
     [Required] string RepoUrl

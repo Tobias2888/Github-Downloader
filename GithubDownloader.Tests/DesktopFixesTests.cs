@@ -56,7 +56,7 @@ public sealed class DesktopFixesTests : IDisposable
 
         AppSettings settings = AppSettings.Load(writeLogs: false);
 
-        Assert.Equal(AppSettings.DefaultCheckForUpdatesInterval, settings.CheckForUpdatesInterval);
+        Assert.Equal(SharedSettings.DefaultCheckForUpdatesInterval, settings.Shared.CheckForUpdatesInterval);
     }
 
     [Fact]
@@ -64,11 +64,13 @@ public sealed class DesktopFixesTests : IDisposable
     {
         File.WriteAllText(_settingsPath, "{\"CheckForUpdatesInterval\":17}");
 
-        Assert.Equal(17, AppSettings.Load(writeLogs: false).CheckForUpdatesInterval);
+        Assert.Equal(17, AppSettings.Load(writeLogs: false).Shared.CheckForUpdatesInterval);
     }
 
     public void Dispose()
     {
+        // Loading moved the shared settings to their own file.
+        File.Delete(SharedSettings.FilePath);
         if (_previousSettings is not null) File.WriteAllText(_settingsPath, _previousSettings);
         else if (File.Exists(_settingsPath)) File.Delete(_settingsPath);
     }

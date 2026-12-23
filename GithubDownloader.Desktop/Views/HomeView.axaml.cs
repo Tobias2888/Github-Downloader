@@ -269,8 +269,8 @@ public partial class HomeView : UserControl
             return;
         }
         
-        repo.AssetRule = _mainViewModel.AppSettings.DefaultAssetRule;
-        repo.DownloadPath = _mainViewModel.AppSettings.GlobalDownloadPath;
+        repo.AssetRule = _mainViewModel.AppSettings.Shared.DefaultAssetRule;
+        repo.DownloadPath = _mainViewModel.AppSettings.Shared.GlobalDownloadPath;
 
         await _downloadStatusViewModel.RunAsync(() =>
             UpdateManager.SearchForUpdates(repo, _downloadStatusViewModel.LogStatus), showNotification: false);

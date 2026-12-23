@@ -38,7 +38,7 @@ public sealed class SettingsViewTests
             AppSettings previous = app.MainViewModel.AppSettings;
             try
             {
-                app.MainViewModel.AppSettings = new() { LocalInstallerVersionsToKeep = saved };
+                app.MainViewModel.AppSettings = new() { Shared = new() { LocalInstallerVersionsToKeep = saved } };
                 SettingsView view = new();
                 SettingsViewModel model = Assert.IsType<SettingsViewModel>(view.DataContext);
                 model.LocalInstallerRetentionMode = proposed.HasValue ? 0 : 1;
@@ -51,7 +51,7 @@ public sealed class SettingsViewTests
                     model.LocalInstallerVersionsToKeep++;
                     Assert.False(model.ShowLocalInstallerRetentionConfirmation);
                     model.ConfirmLocalInstallerRetention();
-                    Assert.Equal(saved, app.MainViewModel.AppSettings.LocalInstallerVersionsToKeep);
+                    Assert.Equal(saved, app.MainViewModel.AppSettings.Shared.LocalInstallerVersionsToKeep);
                 }
             }
             finally { app.MainViewModel.AppSettings = previous; }
@@ -92,14 +92,14 @@ public sealed class SettingsViewTests
     [Fact]
     public void OldSettingsKeepPlatformDefaultAndCustomRulesRoundTrip()
     {
-        AppSettings settings = JsonSerializer.Deserialize<AppSettings>("{}")!;
+        SharedSettings settings = JsonSerializer.Deserialize<SharedSettings>("{}")!;
         Assert.Equal(AssetSelection.GetDefaultRule(), settings.DefaultAssetRule);
         Assert.Equal(2, settings.LocalInstallerVersionsToKeep);
         settings.DefaultAssetRule = "*{linux,Linux}*\n! *arm64*";
-        AppSettings restored = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings))!;
+        SharedSettings restored = JsonSerializer.Deserialize<SharedSettings>(JsonSerializer.Serialize(settings))!;
         Assert.Equal(settings.DefaultAssetRule, restored.DefaultAssetRule);
         settings.DefaultAssetRule = "";
-        restored = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings))!;
+        restored = JsonSerializer.Deserialize<SharedSettings>(JsonSerializer.Serialize(settings))!;
         Assert.Empty(restored.DefaultAssetRule);
     }
 
@@ -113,12 +113,14 @@ public sealed class SettingsViewTests
             LocalAppStore previousApps = LocalApps.Store;
             FieldInfo settingsPath = typeof(AppSettings).GetField("_appSettingsFilePath", BindingFlags.NonPublic | BindingFlags.Static)!;
             string previousPath = (string)settingsPath.GetValue(null)!;
+            string previousSharedPath = SharedSettings.FilePath;
             string root = Path.Combine(Path.GetTempPath(), "ghd-retention-settings-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
             string path = Path.Combine(root, "appsettings.json");
             try
             {
                 settingsPath.SetValue(null, path);
+                SharedSettings.FilePath = Path.Combine(root, "settings.json");
                 app.MainViewModel.AppSettings = new();
                 LocalApps.Store = new(Path.Combine(root, "local-apps.json"));
                 List<LocalInstallerVersion> versions = [];
@@ -146,8 +148,8 @@ public sealed class SettingsViewTests
                 Assert.True(limit.IsEffectivelyEnabled);
                 Assert.All(versions, version => Assert.True(File.Exists(version.Path)));
                 save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.Equal(2, AppSettings.Load().LocalInstallerVersionsToKeep);
-                Assert.Equal(2, LocalInstallerRetention.LoadLimit(path));
+                Assert.Equal(2, SharedSettings.Load().LocalInstallerVersionsToKeep);
+                Assert.Equal(2, LocalInstallerRetention.LoadLimit());
                 Assert.Equal(2, Assert.Single(LocalApps.Store.Read()).InstallerVersions.Count);
                 Assert.False(File.Exists(versions[0].Path));
                 app.MainViewModel.AppSettings = AppSettings.Load();
@@ -157,21 +159,21 @@ public sealed class SettingsViewTests
 
                 mode.SelectedIndex = 1;
                 save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.Null(AppSettings.Load().LocalInstallerVersionsToKeep);
+                Assert.Null(SharedSettings.Load().LocalInstallerVersionsToKeep);
                 Assert.Equal(2, Assert.Single(LocalApps.Store.Read()).InstallerVersions.Count);
                 mode.SelectedIndex = 0;
                 limit.Value = 0;
                 save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert.True(view.FindControl<TextBlock>("LocalInstallerRetentionWarning")!.IsVisible);
                 Assert.True(view.FindControl<Border>("LocalInstallerRetentionConfirmation")!.IsVisible);
-                Assert.Null(AppSettings.Load().LocalInstallerVersionsToKeep);
+                Assert.Null(SharedSettings.Load().LocalInstallerVersionsToKeep);
                 Assert.Equal(2, Assert.Single(LocalApps.Store.Read()).InstallerVersions.Count);
                 view.FindControl<Button>("CancelLocalInstallerRetention")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert.False(view.FindControl<Border>("LocalInstallerRetentionConfirmation")!.IsVisible);
                 Assert.Equal(2, Assert.Single(LocalApps.Store.Read()).InstallerVersions.Count);
                 save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 view.FindControl<Button>("ConfirmLocalInstallerRetention")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.Equal(0, AppSettings.Load().LocalInstallerVersionsToKeep);
+                Assert.Equal(0, SharedSettings.Load().LocalInstallerVersionsToKeep);
                 LocalApp remaining = Assert.Single(LocalApps.Store.Read());
                 Assert.True(remaining.IsInstalled);
                 Assert.False(remaining.CanReinstall);
@@ -184,6 +186,7 @@ public sealed class SettingsViewTests
                 app.MainViewModel.AppSettings = previousSettings;
                 LocalApps.Store = previousApps;
                 settingsPath.SetValue(null, previousPath);
+                SharedSettings.FilePath = previousSharedPath;
                 Directory.Delete(root, true);
             }
             return Task.CompletedTask;
@@ -199,26 +202,30 @@ public sealed class SettingsViewTests
             AppSettings previousSettings = app.MainViewModel.AppSettings;
             FieldInfo settingsPath = typeof(AppSettings).GetField("_appSettingsFilePath", BindingFlags.NonPublic | BindingFlags.Static)!;
             string previousPath = (string)settingsPath.GetValue(null)!;
+            string previousSharedPath = SharedSettings.FilePath;
             string temporaryPath = Path.Combine(Path.GetTempPath(), $"asset-rule-settings-{Guid.NewGuid()}.json");
             try
             {
                 settingsPath.SetValue(null, temporaryPath);
+                SharedSettings.FilePath = temporaryPath + ".shared";
                 app.MainViewModel.AppSettings = new();
                 SettingsView view = new();
                 TextBox editor = view.FindControl<TextBox>("TbxDefaultAssetRule")!;
                 Assert.Equal(AssetSelection.GetDefaultRule(), editor.Text);
                 editor.Text = "*.zip\n! *arm64*";
-                Assert.Equal(editor.Text, app.MainViewModel.AppSettings.DefaultAssetRule);
-                Assert.Equal(editor.Text, AppSettings.Load().DefaultAssetRule);
+                Assert.Equal(editor.Text, app.MainViewModel.AppSettings.Shared.DefaultAssetRule);
+                Assert.Equal(editor.Text, SharedSettings.Load().DefaultAssetRule);
                 Assert.Equal(editor.Text, new SettingsView().FindControl<TextBox>("TbxDefaultAssetRule")!.Text);
                 editor.Text = "";
-                Assert.Empty(AppSettings.Load().DefaultAssetRule);
+                Assert.Empty(SharedSettings.Load().DefaultAssetRule);
             }
             finally
             {
                 app.MainViewModel.AppSettings = previousSettings;
                 settingsPath.SetValue(null, previousPath);
+                SharedSettings.FilePath = previousSharedPath;
                 File.Delete(temporaryPath);
+                File.Delete(temporaryPath + ".shared");
             }
             return Task.CompletedTask;
         }, CancellationToken.None);
@@ -233,10 +240,12 @@ public sealed class SettingsViewTests
             AppSettings previousSettings = app.MainViewModel.AppSettings;
             FieldInfo settingsPath = typeof(AppSettings).GetField("_appSettingsFilePath", BindingFlags.NonPublic | BindingFlags.Static)!;
             string previousPath = (string)settingsPath.GetValue(null)!;
+            string previousSharedPath = SharedSettings.FilePath;
             string temporaryPath = Path.Combine(Path.GetTempPath(), $"notification-settings-{Guid.NewGuid()}.json");
             try
             {
                 settingsPath.SetValue(null, temporaryPath);
+                SharedSettings.FilePath = temporaryPath + ".shared";
                 app.MainViewModel.AppSettings = new();
                 SettingsView view = new();
                 ToggleSwitch kdeProgress = view.FindControl<ToggleSwitch>("TglKdeProgress")!;
@@ -266,7 +275,9 @@ public sealed class SettingsViewTests
             {
                 app.MainViewModel.AppSettings = previousSettings;
                 settingsPath.SetValue(null, previousPath);
+                SharedSettings.FilePath = previousSharedPath;
                 File.Delete(temporaryPath);
+                File.Delete(temporaryPath + ".shared");
             }
             return Task.CompletedTask;
         }, CancellationToken.None);
@@ -282,10 +293,12 @@ public sealed class SettingsViewTests
             int previousRetention = LoggerLib.Logger.KeepLogs;
             FieldInfo settingsPath = typeof(AppSettings).GetField("_appSettingsFilePath", BindingFlags.NonPublic | BindingFlags.Static)!;
             string previousPath = (string)settingsPath.GetValue(null)!;
+            string previousSharedPath = SharedSettings.FilePath;
             string temporaryPath = Path.Combine(Path.GetTempPath(), $"log-settings-{Guid.NewGuid()}.json");
             try
             {
                 settingsPath.SetValue(null, temporaryPath);
+                SharedSettings.FilePath = temporaryPath + ".shared";
                 app.MainViewModel.AppSettings = new();
                 SettingsView view = new();
                 ToggleSwitch limit = view.FindControl<ToggleSwitch>("TglLimitSavedLogs")!;
@@ -300,14 +313,14 @@ public sealed class SettingsViewTests
                 limit.IsChecked = true;
                 count.Value = 7;
                 Assert.True(count.IsEffectivelyEnabled);
-                Assert.Equal(7, AppSettings.Load().LogsToKeep);
+                Assert.Equal(7, SharedSettings.Load().LogsToKeep);
                 Assert.Equal(7, LoggerLib.Logger.KeepLogs);
                 app.MainViewModel.AppSettings = AppSettings.Load();
                 SettingsView restored = new();
                 Assert.True(restored.FindControl<ToggleSwitch>("TglLimitSavedLogs")!.IsChecked);
                 Assert.Equal(7m, restored.FindControl<NumericUpDown>("SavedLogLimit")!.Value);
                 restored.FindControl<ToggleSwitch>("TglLimitSavedLogs")!.IsChecked = false;
-                Assert.Equal(-1, AppSettings.Load().LogsToKeep);
+                Assert.Equal(-1, SharedSettings.Load().LogsToKeep);
                 Assert.Equal(-1, LoggerLib.Logger.KeepLogs);
             }
             finally
@@ -315,7 +328,9 @@ public sealed class SettingsViewTests
                 app.MainViewModel.AppSettings = previousSettings;
                 LoggerLib.Logger.KeepLogs = previousRetention;
                 settingsPath.SetValue(null, previousPath);
+                SharedSettings.FilePath = previousSharedPath;
                 File.Delete(temporaryPath);
+                File.Delete(temporaryPath + ".shared");
             }
             return Task.CompletedTask;
         }, CancellationToken.None);
