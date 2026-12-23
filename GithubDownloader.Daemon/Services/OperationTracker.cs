@@ -13,6 +13,7 @@ public sealed class OperationTracker
 
     private readonly object _lock = new();
     private readonly List<OperationLogEntry> _logs = [];
+    private long _lastSequence;
 
     private bool _isRunning;
     private string _title = "";
@@ -62,6 +63,19 @@ public sealed class OperationTracker
             _transfer = null;
             if (message == "Installing Updates...") _installing = true;
             AddLogUnsafe(message, level);
+        }
+    }
+
+    /// <summary>Restarts the item count, for example when installing follows an update check.</summary>
+    public void BeginItems(int totalItems)
+    {
+        lock (_lock)
+        {
+            _completedItems = 0;
+            _totalItems = totalItems;
+            _itemStarted = false;
+            _itemPercent = null;
+            _transfer = null;
         }
     }
 
@@ -143,14 +157,15 @@ public sealed class OperationTracker
 
     private void AddLogUnsafe(string message, string level = "info")
     {
-        _logs.Add(new OperationLogEntry(DateTime.UtcNow, message, level));
+        _logs.Add(new OperationLogEntry(DateTime.UtcNow, message, level, ++_lastSequence));
         if (_logs.Count > MaxLogs)
         {
             _logs.RemoveRange(0, _logs.Count - MaxLogs);
         }
     }
 
-    public OperationProgressResponse Snapshot()
+    /// <param name="afterSequence">Leaves out log lines up to this number.</param>
+    public OperationProgressResponse Snapshot(long afterSequence = 0)
     {
         lock (_lock)
         {
@@ -190,7 +205,7 @@ public sealed class OperationTracker
                 _finishedAt,
                 _success,
                 _error,
-                _logs.ToList(),
+                _logs.Where(entry => entry.Sequence > afterSequence).ToList(),
                 _transfer
             );
         }

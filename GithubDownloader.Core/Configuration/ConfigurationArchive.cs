@@ -126,8 +126,9 @@ public static class ConfigurationArchive
                     }
                 }
             }
-            if (!names.Contains("repos.json") || !names.Contains("appsettings.json"))
-                throw new InvalidDataException("The archive must contain repos.json and appsettings.json.");
+            // A computer without the desktop app has no appsettings.json.
+            if (!names.Contains("repos.json") || !names.Contains("appsettings.json") && !names.Contains(SharedSettings.FileName))
+                throw new InvalidDataException("The archive must contain repos.json and settings.json or appsettings.json.");
             List<Repo>? repos = JsonSerializer.Deserialize<List<Repo>>(File.ReadAllText(Path.Combine(staging, "repos.json")));
             if (repos is null || repos.Any(repo => repo is null)) throw new InvalidDataException("Invalid repository configuration.");
             if (repos.Any(repo => repo.ArchiveInstallation is not null))
@@ -139,7 +140,7 @@ public static class ConfigurationArchive
                 }
                 File.WriteAllText(Path.Combine(staging, "repos.json"), JsonSerializer.Serialize(repos, JsonOptions));
             }
-            string settings = File.ReadAllText(Path.Combine(staging, "appsettings.json"));
+            string settings = names.Contains("appsettings.json") ? File.ReadAllText(Path.Combine(staging, "appsettings.json")) : "{}";
             using (JsonDocument document = JsonDocument.Parse(settings))
                 if (document.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid application settings.");
             validateSettings?.Invoke(settings);

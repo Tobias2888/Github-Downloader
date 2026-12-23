@@ -1,5 +1,6 @@
 using GithubDownloader.Core.Downloads;
 using System.ComponentModel.DataAnnotations;
+using GithubDownloader.Core.Models;
 
 namespace GithubDownloader.Core.Contracts;
 
@@ -44,19 +45,28 @@ public record RepoResponse(
     bool HasRelease = true,
     string ReleaseStatus = "",
     int SavedDownloadAssetIndex = -1,
-    string DefaultAssetRule = ""
+    string DefaultAssetRule = "",
+    string DesktopEntryArguments = "",
+    bool CreateArchiveLauncher = true,
+    string InstalledDebianPackage = "",
+    string InstalledArchPackage = "",
+    string InstalledAppImageId = "",
+    LocalApp? ArchiveInstallation = null
 );
 
+/// <summary>Changes only the given values.</summary>
 public record UpdateRepoRequest(
-    string DownloadPath,
-    bool? SaveFileAnyway,
-    string? NewFileName,
-    bool? ExcludedFromDownloadAll,
-    string? TargetTag,
-    int? DownloadAssetIndex,
+    string? DownloadPath = null,
+    bool? SaveFileAnyway = null,
+    string? NewFileName = null,
+    bool? ExcludedFromDownloadAll = null,
+    string? TargetTag = null,
+    int? DownloadAssetIndex = null,
     bool? AutoExtract = null,
     string? AssetRule = null,
-    bool? IncludePrereleases = null
+    bool? IncludePrereleases = null,
+    bool? CreateArchiveLauncher = null,
+    string? DesktopEntryArguments = null
 );
 
 public record ReposListResponse(
@@ -67,8 +77,10 @@ public record ReposListResponse(
 public record AssetRulePreviewRequest(string AssetRule);
 public record AssetRulePreviewResponse(List<string> Matches, string Status);
 
+/// <param name="Installers">Which saved installers of local apps to include: none, newest or all.</param>
 public record ExportConfigRequest(
-    [Required] string DestinationPath
+    [Required] string DestinationPath,
+    string Installers = "none"
 );
 
 public record ImportConfigRequest(
@@ -163,8 +175,10 @@ public record SetPatRequest(
     [Required] string Pat
 );
 
+/// <param name="Locked">The keyring that would hold the token is locked, so it is not known whether there is one.</param>
 public record PatStatusResponse(
-    bool HasPat
+    bool HasPat,
+    bool Locked = false
 );
 
 public record SettingsInfoResponse(
@@ -199,7 +213,8 @@ public record ErrorResponse(
 public record OperationLogEntry(
     DateTime Timestamp,
     string Message,
-    string Level
+    string Level,
+    long Sequence = 0
 );
 
 public record OperationProgressResponse(

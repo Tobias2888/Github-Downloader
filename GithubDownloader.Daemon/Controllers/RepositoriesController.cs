@@ -1,122 +1,62 @@
-using LoggerLib;
-using Microsoft.AspNetCore.Mvc;
 using GithubDownloader.Core.Contracts;
+using GithubDownloader.Core.Models;
 using GithubDownloader.Daemon.Services;
+using Microsoft.AspNetCore.Mvc;
+using RepoResponse = GithubDownloader.Core.Contracts.RepoResponse;
 
 namespace GithubDownloader.Daemon.Controllers;
 
 [ApiController]
-[Route("api/[controller]")]
+[Route("api/repositories")]
 [Produces("application/json")]
-public class RepositoriesController : ControllerBase
+public sealed class RepositoriesController(RepositoryService repositories) : ControllerBase
 {
-    private readonly IGithubDownloaderService _service;
-
-    public RepositoriesController(IGithubDownloaderService service)
-    {
-        _service = service;
-    }
+    private static readonly ErrorResponse NotTracked = new("This repository is not tracked.");
 
     [HttpGet]
-    [ProducesResponseType(typeof(ReposListResponse), StatusCodes.Status200OK)]
-    public async Task<ActionResult<ReposListResponse>> GetAll()
+    public ReposListResponse GetAll()
     {
-        ReposListResponse result = await _service.GetAllReposAsync();
-        return Ok(result);
+        List<RepoResponse> repos = EventHub.ReadRepositories();
+        return new ReposListResponse(repos, repos.Count);
     }
 
     [HttpGet("{repoUrl}")]
-    [ProducesResponseType(typeof(RepoResponse), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<RepoResponse>> Get(string repoUrl)
-    {
-        string decodedUrl = Uri.UnescapeDataString(repoUrl);
-        RepoResponse? repo = await _service.GetRepoAsync(decodedUrl);
-        if (repo == null)
-            return NotFound(new ErrorResponse("Repository not found", $"No repository found with URL: {decodedUrl}"));
-        
-        return Ok(repo);
-    }
+    public ActionResult<RepoResponse> Get(string repoUrl) =>
+        repositories.Get(Uri.UnescapeDataString(repoUrl)) is RepoResponse repo ? repo : NotFound(NotTracked);
 
     [HttpPost]
-    [ProducesResponseType(typeof(RepoResponse), StatusCodes.Status201Created)]
-    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult<RepoResponse>> Add([FromBody] AddRepoRequest request)
-    {
-        try
-        {
-            RepoResponse repo = await _service.AddRepoAsync(request.RepoUrl);
-            return CreatedAtAction(nameof(Get), new { repoUrl = Uri.EscapeDataString(repo.Url) }, repo);
-        }
-        catch (Exception ex)
-        {
-            _ = Logger.LogE($"Failed to add repository ({ex.GetType().Name})");
-            return BadRequest(new ErrorResponse("Failed to add repository", ex.Message));
-        }
-    }
+    public async Task<ActionResult<RepoResponse>> Add(AddRepoRequest request) => Created(await repositories.AddAsync(request.RepoUrl));
 
     [HttpPost("by-name")]
-    [ProducesResponseType(typeof(RepoResponse), StatusCodes.Status201Created)]
-    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult<RepoResponse>> AddByName([FromBody] AddRepoByNameRequest request)
-    {
-        try
-        {
-            RepoResponse repo = await _service.AddRepoAsync(request.PublisherName, request.RepoName);
-            return CreatedAtAction(nameof(Get), new { repoUrl = Uri.EscapeDataString(repo.Url) }, repo);
-        }
-        catch (Exception ex)
-        {
-            _ = Logger.LogE($"Failed to add repository by name ({ex.GetType().Name})");
-            return BadRequest(new ErrorResponse("Failed to add repository", ex.Message));
-        }
-    }
+    public async Task<ActionResult<RepoResponse>> AddByName(AddRepoByNameRequest request) =>
+        Created(await repositories.AddAsync(request.PublisherName, request.RepoName));
 
+    private CreatedAtActionResult Created(RepoResponse repo) =>
+        CreatedAtAction(nameof(Get), new { repoUrl = Uri.EscapeDataString(repo.Url) }, repo);
+
+    /// <summary>Changes only the given values, so two clients can edit different settings at the same time.</summary>
+    [HttpPatch("{repoUrl}")]
     [HttpPut("{repoUrl}")]
-    [ProducesResponseType(typeof(RepoResponse), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
-    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult<RepoResponse>> Update(string repoUrl, [FromBody] UpdateRepoRequest request)
+    public async Task<ActionResult<RepoResponse>> Update(string repoUrl, UpdateRepoRequest request) =>
+        await repositories.UpdateAsync(Uri.UnescapeDataString(repoUrl), request) is RepoResponse repo ? repo : NotFound(NotTracked);
+
+    [HttpPost("order")]
+    public IActionResult Reorder(ReorderReposRequest request)
     {
-        string decodedUrl = Uri.UnescapeDataString(repoUrl);
-        try
-        {
-            RepoResponse? repo = await _service.UpdateRepoAsync(decodedUrl, request);
-            if (repo == null)
-                return NotFound(new ErrorResponse("Repository not found", $"No repository found with URL: {decodedUrl}"));
-            
-            return Ok(repo);
-        }
-        catch (Exception ex)
-        {
-            _ = Logger.LogE($"Failed to update repository ({ex.GetType().Name})");
-            return BadRequest(new ErrorResponse("Failed to update repository", ex.Message));
-        }
+        repositories.Reorder(request.RepoUrls);
+        return NoContent();
     }
 
     [HttpPost("{repoUrl}/asset-rule-preview")]
-    public async Task<ActionResult<AssetRulePreviewResponse>> PreviewAssetRule(string repoUrl, [FromBody] AssetRulePreviewRequest request)
+    public ActionResult<AssetRulePreviewResponse> PreviewAssetRule(string repoUrl, AssetRulePreviewRequest request)
     {
-        RepoResponse? repo = await _service.GetRepoAsync(Uri.UnescapeDataString(repoUrl));
-        if (repo == null) return NotFound(new ErrorResponse("Repository not found"));
-        GithubDownloader.Core.Models.Repo preview = new()
-        {
-            Name = repo.Name, Url = repo.Url, AssetName = repo.AssetName, AssetRule = request.AssetRule
-        };
+        if (repositories.Get(Uri.UnescapeDataString(repoUrl)) is not RepoResponse repo) return NotFound(NotTracked);
+        Repo preview = new() { Name = repo.Name, Url = repo.Url, AssetName = repo.AssetName, AssetRule = request.AssetRule };
         preview.ReplaceAssets(repo.AssetNames, []);
-        return Ok(new AssetRulePreviewResponse(preview.AssetRuleMatches, preview.AssetSelectionStatus));
+        return new AssetRulePreviewResponse(preview.AssetRuleMatches, preview.AssetSelectionStatus);
     }
 
     [HttpDelete("{repoUrl}")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> Delete(string repoUrl)
-    {
-        string decodedUrl = Uri.UnescapeDataString(repoUrl);
-        bool deleted = await _service.DeleteRepoAsync(decodedUrl);
-        if (!deleted)
-            return NotFound(new ErrorResponse("Repository not found", $"No repository found with URL: {decodedUrl}"));
-        
-        return NoContent();
-    }
+    public IActionResult Delete(string repoUrl) =>
+        repositories.Remove(Uri.UnescapeDataString(repoUrl)) ? NoContent() : NotFound(NotTracked);
 }

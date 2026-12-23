@@ -13,6 +13,8 @@ public static class FileManager
     public static readonly string AppdataPath = string.IsNullOrWhiteSpace(DataDirectoryOverride)
         ? Path.Join(DirectoryHelper.GetAppDataDirPath(), "github-downloader")
         : Path.GetFullPath(DataDirectoryOverride);
+    /// <summary>True if the data folder was moved with GITHUB_DOWNLOADER_DATA_DIR.</summary>
+    public static readonly bool HasCustomDataPath = !string.IsNullOrWhiteSpace(DataDirectoryOverride);
     public static readonly string ReposConfigFilePath = Path.Join(AppdataPath, "repos.json");
     public static readonly string CachePath = string.IsNullOrWhiteSpace(DataDirectoryOverride)
         ? Path.Join(DirectoryHelper.GetCacheDirPath(), "github-downloader")
@@ -24,12 +26,16 @@ public static class FileManager
         _ = Logger.LogD("Repository configuration save started");
         try
         {
-            string jsonString = JsonSerializer.Serialize(UpdateManager.Repos, new JsonSerializerOptions
+            // Also covers writing the file, so an older state never replaces a newer one.
+            lock (UpdateManager.RepositoriesLock)
             {
-                WriteIndented = true
-            });
+                string jsonString = JsonSerializer.Serialize(UpdateManager.Repos, new JsonSerializerOptions
+                {
+                    WriteIndented = true
+                });
 
-            AtomicFile.WriteAllText(ReposConfigFilePath, jsonString);
+                AtomicFile.WriteAllText(ReposConfigFilePath, jsonString);
+            }
             _ = Logger.LogD("Repository configuration save completed");
         }
         catch (Exception exception)

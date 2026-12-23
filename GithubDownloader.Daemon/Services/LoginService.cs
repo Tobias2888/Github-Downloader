@@ -21,13 +21,19 @@ public sealed partial class LoginService
     private readonly Func<string, IReadOnlyCollection<string>> _groupsOf;
     private readonly Func<DateTimeOffset> _now;
     private readonly HashSet<string> _allowedGroups;
+    private readonly string? _onlyUser;
     private readonly Dictionary<string, FailureWindow> _failures = new();
 
     private sealed record FailureWindow(int Count, DateTimeOffset FirstFailure);
 
+    /// <param name="onlyUser">
+    /// The only account that may log in, whatever its groups: the owner of a user's own daemon. Others are refused
+    /// before their password is checked, so the login page cannot lock their accounts.
+    /// </param>
     public LoginService(IPasswordAuthenticator authenticator, IEnumerable<string> allowedGroups,
-        Func<string, IReadOnlyCollection<string>>? groupsOf = null, Func<DateTimeOffset>? now = null)
+        Func<string, IReadOnlyCollection<string>>? groupsOf = null, Func<DateTimeOffset>? now = null, string? onlyUser = null)
     {
+        _onlyUser = onlyUser;
         _authenticator = authenticator;
         _allowedGroups = new HashSet<string>(allowedGroups, StringComparer.Ordinal);
         _groupsOf = groupsOf ?? GroupsOf;
@@ -48,6 +54,7 @@ public sealed partial class LoginService
         }
 
         if (string.IsNullOrEmpty(userName) || string.IsNullOrEmpty(password) || !UserNamePattern().IsMatch(userName)
+            || _onlyUser is not null && userName != _onlyUser
             || !_authenticator.Authenticate(userName, password))
         {
             return LoginResult.InvalidCredentials;
@@ -57,7 +64,7 @@ public sealed partial class LoginService
         {
             _failures.Remove(client);
         }
-        return _groupsOf(userName).Any(_allowedGroups.Contains) ? LoginResult.Success : LoginResult.NotAllowed;
+        return _onlyUser is not null || _groupsOf(userName).Any(_allowedGroups.Contains) ? LoginResult.Success : LoginResult.NotAllowed;
     }
 
     private bool TryStartAttempt(string client)

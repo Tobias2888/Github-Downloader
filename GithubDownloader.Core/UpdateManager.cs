@@ -19,11 +19,31 @@ using Asset = GithubDownloader.Core.Operations.RepositoryAsset;
 public static class UpdateManager
 {
     private static readonly RepositoryCatalog Catalog = new(FileManager.SaveRepos);
+
+    /// <summary>
+    /// Hold this while changing the repository list or reading several related values, when more than one thread
+    /// uses the repositories. Release checks hold it while they replace a repository's release information.
+    /// </summary>
+    public static readonly object RepositoriesLock = new();
     public static ObservableCollection<Repo> Repos { get => Catalog.Repos; set => Catalog.Repos = value; }
     public static event Action<string>? RepositoryStarted;
     internal static void NotifyRepositoryStarted(string name) => RepositoryStarted?.Invoke(name);
     public static WindowsSelfUpdate SelfUpdate { get; } = new();
     public static void WatchRepos() => Catalog.Watch();
+
+    /// <summary>Raised on the thread that changed a watched repository.</summary>
+    public static event Action<Repo>? RepositoryChanged
+    {
+        add => Catalog.RepositoryChanged += value;
+        remove => Catalog.RepositoryChanged -= value;
+    }
+
+    /// <summary>Raised when repositories were added, removed, moved or loaded.</summary>
+    public static event Action? RepositoryListChanged
+    {
+        add => Catalog.ListChanged += value;
+        remove => Catalog.ListChanged -= value;
+    }
 
     private static ReleaseService Releases => new(url => Api.GetRequest(url, AccessToken.Lookup() ?? ""));
     public static Task<Repo?> AddRepo(string repoUrl) => Releases.AddRepo(repoUrl);
@@ -42,8 +62,13 @@ public static class UpdateManager
 
     public static async Task<bool> UpdateRepo(Repo repo, Action<string> statusText,
         Action<string> progressText, InstallationContext installation, bool downloadAnyways = false, Action<DownloadProgress>? transferProgress = null, CancellationToken cancellationToken = default,
-        Func<string, IReadOnlyList<string>, Task<string?>>? selectArchiveExecutable = null, Action<OperationProgress>? operationProgress = null)
-        => await RunRepositoryAsync(repo, statusText, progressText, downloadAnyways, transferProgress: transferProgress, cancellationToken: cancellationToken, selectArchiveExecutable: selectArchiveExecutable, operationProgress: operationProgress, installation: installation) is not HistoryStatus.Failed;
+        Func<string, IReadOnlyList<string>, Task<string?>>? selectArchiveExecutable = null, Action<OperationProgress>? operationProgress = null,
+        Action<Repo, HistoryStatus>? completed = null)
+    {
+        HistoryStatus result = await RunRepositoryAsync(repo, statusText, progressText, downloadAnyways, transferProgress: transferProgress, cancellationToken: cancellationToken, selectArchiveExecutable: selectArchiveExecutable, operationProgress: operationProgress, installation: installation);
+        completed?.Invoke(repo, result);
+        return result is not HistoryStatus.Failed;
+    }
 
     public static Task<bool> UpdateReposAsync(IEnumerable<Repo> repos, Action<string> statusText,
         Action<string> progressText, InstallationContext installation, bool downloadAnyways = false,

@@ -1,154 +1,239 @@
-using GithubDownloader.Daemon.Services;
+using System.Runtime.InteropServices;
 using GithubDownloader.Core;
-using GithubDownloader.Core.Diagnostics;
 using GithubDownloader.Core.Configuration;
-using GithubDownloader.Core.Enums;
+using GithubDownloader.Core.Diagnostics;
+using GithubDownloader.Core.Operations;
+using GithubDownloader.Daemon.Hosting;
+using GithubDownloader.Daemon.Services;
 using LoggerLib;
-using FileLib;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
+using SecretsLib;
 
-WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+namespace GithubDownloader.Daemon;
 
-// The service runs without a desktop session, so no keyring is unlocked (or even installed): keep the
-// GitHub token in a file only the service's account can read.
-AccessToken.Store = new FileAccessTokenStore(Path.Join(FileManager.AppdataPath, "github-token"));
-
-Logger.LogDir = Path.Join(DirectoryHelper.GetAppDataDirPath(), "github-downloader", "logs");
-Logger.LogToTerminal = false;
-Logger.LogFirstChance = true;
-Logger.LogDebug = false;
-Logger.LogLevel = LoggerLib.LogLevel.Info;
-AppInfo.ConfigureLogHeader("web");
-await Logger.CreateFileAsync();
-CrashReporting.Initialize("web");
-
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen(c =>
+public static class Program
 {
-    c.SwaggerDoc("v1", new Microsoft.OpenApi.Models.OpenApiInfo
+    private const int UsageError = 2;
+    private const int AlreadyRunning = 3;
+    private const long MaxLogBytes = 10 * 1024 * 1024;
+
+    [DllImport("libc")]
+    private static extern uint geteuid();
+
+    public static async Task<int> Main(string[] args)
     {
-        Title = "GitHub Downloader API",
-        Version = "v1",
-        Description = "REST API for managing GitHub repository downloads and updates",
-        Contact = new Microsoft.OpenApi.Models.OpenApiContact
+        try
         {
-            Name = "GitHub Downloader",
-            Url = new Uri("https://github.com")
+            return await RunAsync(DaemonOptions.Parse(args));
         }
-    });
-    
-    string xmlFile = $"{System.Reflection.Assembly.GetExecutingAssembly().GetName().Name}.xml";
-    string xmlPath = Path.Combine(AppContext.BaseDirectory, xmlFile);
-    if (File.Exists(xmlPath))
-    {
-        c.IncludeXmlComments(xmlPath);
-    }
-});
-
-builder.Services.AddSingleton<IGithubDownloaderService, GithubDownloaderService>();
-builder.Services.AddSingleton<OperationTracker>();
-
-// The web UI runs as root on a server, so every page and API call needs a login with a Linux account.
-string pamService = builder.Configuration["Authentication:PamService"] ?? "github-downloader-web";
-// Comma-separated, so one setting (such as Authentication__AllowedGroups in the service) replaces the whole list.
-string[] allowedGroups = (builder.Configuration["Authentication:AllowedGroups"] ?? "sudo,wheel,admin")
-    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-builder.Services.AddSingleton<IPasswordAuthenticator>(new PamAuthenticator(pamService));
-builder.Services.AddSingleton<LoginService>(services => new LoginService(services.GetRequiredService<IPasswordAuthenticator>(), allowedGroups));
-builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
-    .AddCookie(options =>
-    {
-        options.Cookie.Name = "ghd-web-auth";
-        options.Cookie.HttpOnly = true;
-        // Strict keeps other sites from sending requests with the login cookie.
-        options.Cookie.SameSite = SameSiteMode.Strict;
-        options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
-        options.ExpireTimeSpan = TimeSpan.FromHours(12);
-        options.SlidingExpiration = true;
-        options.Events.OnRedirectToLogin = context =>
+        catch (ArgumentException exception)
         {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            return Task.CompletedTask;
-        };
-        options.Events.OnRedirectToAccessDenied = context =>
+            Console.Error.WriteLine(exception.Message);
+            return UsageError;
+        }
+        catch (Exception exception)
         {
-            context.Response.StatusCode = StatusCodes.Status403Forbidden;
-            return Task.CompletedTask;
-        };
-    });
-builder.Services.AddAuthorization(options =>
-{
-    options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
-});
-
-builder.Services.AddControllers()
-    .AddJsonOptions(options =>
-    {
-        options.JsonSerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase;
-        options.JsonSerializerOptions.WriteIndented = true;
-    });
-
-builder.Services.AddCors(options =>
-{
-    options.AddDefaultPolicy(policy =>
-    {
-        policy.AllowAnyOrigin()
-              .AllowAnyMethod()
-              .AllowAnyHeader();
-    });
-});
-
-builder.Services.AddHealthChecks();
-
-WebApplication app = builder.Build();
-
-// Request failures are caught by ASP.NET Core and never reach the unhandled exception handler; report them here.
-app.Use(async (context, next) =>
-{
-    try
-    {
-        await next(context);
+            // Also reaches the journal when the log file could not be created.
+            Console.Error.WriteLine($"GitHub Downloader could not start: {exception}");
+            if (Logger.HasFileBeenCreated) await Logger.LogE($"The daemon failed: {exception}");
+            CrashReporting.Capture(exception);
+            return 1;
+        }
     }
-    catch (Exception exception)
+
+    private static async Task<int> RunAsync(DaemonOptions options)
     {
-        CrashReporting.Capture(exception);
-        throw;
+        if (options.ServerMode && (OperatingSystem.IsWindows() || geteuid() != 0))
+            throw new ArgumentException("Server mode only runs as root on Linux. Use: sudo ghd daemon mode server");
+
+        // Before anything else, so that a second daemon neither starts a log file nor clears the cache.
+        using SingleInstanceLock? instance = SingleInstanceLock.TryAcquire(FileManager.AppdataPath);
+        if (instance is null)
+        {
+            Console.Error.WriteLine($"Another GitHub Downloader daemon already uses {FileManager.AppdataPath}.");
+            return AlreadyRunning;
+        }
+
+        SharedSettings settings = await StartLoggingAsync();
+        CrashReporting.Initialize("daemon");
+        if (options.ServerMode)
+        {
+            // A system service has no unlocked keyring: keep the token in a file only root can read.
+            AccessToken.Store = new FileAccessTokenStore(Path.Join(FileManager.AppdataPath, "github-token"));
+        }
+        else
+        {
+            SecretsManager.Initialize("hofinga.gh-downloader.secret");
+            AccessToken.Store = new BackgroundKeyringAccessTokenStore();
+        }
+        await FileManager.LoadRepos();
+
+        string? socketPath = DaemonListeners.SocketPath(options);
+        DaemonListeners.Prepare(socketPath);
+        await using WebApplication app = Build(options, settings, socketPath);
+        await app.StartAsync();
+        DaemonListeners.Protect(socketPath);
+        _ = Logger.LogI($"Daemon {AppInfo.Version} started ({options.ModeName} mode, {socketPath ?? "pipe"})");
+
+        await app.WaitForShutdownAsync();
+        _ = Logger.LogI("Daemon stopped");
+        return app.Services.GetRequiredService<DaemonLifetime>().ExitCode;
     }
-});
 
-app.UseHttpsRedirection();
-app.UseCors();
-app.UseAuthentication();
-// Static files and Swagger are not endpoints, so the authorization fallback policy does not cover them; the gate does.
-app.Use(LoginGate.InvokeAsync);
-app.UseSwagger();
-app.UseSwaggerUI(c =>
-{
-    c.SwaggerEndpoint("/swagger/v1/swagger.json", "GitHub Downloader API v1");
-    c.RoutePrefix = "swagger";
-});
-
-app.UseDefaultFiles();
-app.UseStaticFiles(new StaticFileOptions
-{
-    OnPrepareResponse = ctx =>
+    private static async Task<SharedSettings> StartLoggingAsync()
     {
-        // Always revalidate static assets (app.js, styles.css, index.html) so the
-        // browser never serves a stale UI after an update. ETag/304 keeps it cheap.
-        ctx.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
-        ctx.Context.Response.Headers.Pragma = "no-cache";
-        ctx.Context.Response.Headers.Expires = "0";
-    }
-});
-app.UseAuthorization();
-app.MapControllers();
-app.MapHealthChecks("/health").AllowAnonymous();
+        Logger.LogDir = Path.Join(FileManager.AppdataPath, "logs", "daemon");
+        // systemd keeps the terminal output in its journal.
+        Logger.LogToTerminal = Environment.GetEnvironmentVariable("INVOCATION_ID") is not null;
+        Logger.LogFirstChance = true;
+        Logger.LogDebug = false;
+        Logger.LogLevel = LoggerLib.LogLevel.Info;
+        Logger.OwnerOnly = true;
+        Logger.RotateDaily = true;
+        Logger.MaxFileBytes = MaxLogBytes;
+        Logger.LinePrefix = () => JobScope.LogPrefix;
+        AppInfo.ConfigureLogHeader("daemon");
 
-using (IServiceScope scope = app.Services.CreateScope())
-{
-    IGithubDownloaderService service = scope.ServiceProvider.GetRequiredService<IGithubDownloaderService>();
-    await service.InitializeAsync();
+        SharedSettings settings;
+        try
+        {
+            settings = SharedSettings.Load();
+        }
+        catch
+        {
+            // Without a log file the reason would only be in the journal.
+            await Logger.CreateFileAsync();
+            throw;
+        }
+        Logger.KeepLogs = settings.LogsToKeep;
+        await Logger.CreateFileAsync();
+        if (!Logger.HasFileBeenCreated) throw new IOException($"The log file could not be created in {Logger.LogDir}.");
+        return settings;
+    }
+
+    private static WebApplication Build(DaemonOptions options, SharedSettings settings, string? socketPath)
+    {
+        // The service may be started from any folder, so the web UI's files are found by the program's own.
+        WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            ContentRootPath = AppContext.BaseDirectory, ApplicationName = typeof(Program).Assembly.GetName().Name
+        });
+        if (!Directory.Exists(Path.Join(AppContext.BaseDirectory, "wwwroot"))) builder.WebHost.UseStaticWebAssets();
+        builder.Logging.ClearProviders();
+        builder.Logging.AddProvider(new LoggerForwardingProvider());
+
+        string pamService = builder.Configuration["Authentication:PamService"] ?? "github-downloader";
+        WebAccess web = new(Path.Join(FileManager.AppdataPath, "daemon.json"), WebAccess.ReasonUnavailable(pamService));
+        builder.WebHost.ConfigureKestrel(server =>
+        {
+            DaemonListeners.Listen(server, socketPath);
+            // The network port is opened and closed while the daemon runs.
+            server.Configure(web.Configuration, reloadOnChange: true);
+        });
+        // A package installation must be able to finish.
+        builder.Services.Configure<HostOptions>(host => host.ShutdownTimeout = TimeSpan.FromMinutes(30));
+
+        builder.Services.AddSingleton(options);
+        builder.Services.AddSingleton(settings);
+        builder.Services.AddSingleton(web);
+        builder.Services.AddSingleton<JobQueue>();
+        builder.Services.AddSingleton<DaemonState>();
+        builder.Services.AddSingleton<SharedSettingsService>();
+        builder.Services.AddSingleton<RepositoryService>();
+        builder.Services.AddSingleton<JobService>();
+        builder.Services.AddSingleton<EventHub>();
+        builder.Services.AddSingleton<DaemonLifetime>();
+        builder.Services.AddHostedService<EventHub>(services => services.GetRequiredService<EventHub>());
+        builder.Services.AddHostedService<UpdateCheckTimer>();
+        builder.Services.AddHostedService<DaemonLifetime>(services => services.GetRequiredService<DaemonLifetime>());
+        builder.Services.AddHostedService<JobQueueStopper>();
+
+        AddLogin(builder, options, pamService);
+        builder.Services.AddControllers(controllers => controllers.Filters.Add<ExpectedErrorsFilter>());
+        builder.Services.AddEndpointsApiExplorer();
+        builder.Services.AddSwaggerGen(swagger => swagger.SwaggerDoc("v1", new Microsoft.OpenApi.Models.OpenApiInfo
+        {
+            Title = "GitHub Downloader API", Version = "v1"
+        }));
+
+        WebApplication app = builder.Build();
+        Configure(app);
+        return app;
+    }
+
+    private static void AddLogin(WebApplicationBuilder builder, DaemonOptions options, string pamService)
+    {
+        // Comma-separated, so one setting (such as Authentication__AllowedGroups in the service) replaces the whole list.
+        string[] allowedGroups = (builder.Configuration["Authentication:AllowedGroups"] ?? "sudo,wheel,admin")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        builder.Services.AddSingleton<IPasswordAuthenticator>(new PamAuthenticator(pamService));
+        builder.Services.AddSingleton<LoginService>(services => new LoginService(services.GetRequiredService<IPasswordAuthenticator>(),
+            allowedGroups, onlyUser: options.ServerMode ? null : Environment.UserName));
+        builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+            .AddCookie(cookie =>
+            {
+                // Browsers share cookies between the ports of a computer, so daemons of several users need their own.
+                cookie.Cookie.Name = options.ServerMode ? "ghd-web-auth" : $"ghd-web-auth-{Uri.EscapeDataString(Environment.UserName)}";
+                cookie.Cookie.HttpOnly = true;
+                // Strict keeps other sites from sending requests with the login cookie.
+                cookie.Cookie.SameSite = SameSiteMode.Strict;
+                cookie.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+                cookie.ExpireTimeSpan = TimeSpan.FromHours(12);
+                cookie.SlidingExpiration = true;
+                cookie.Events.OnRedirectToLogin = context =>
+                {
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    return Task.CompletedTask;
+                };
+                cookie.Events.OnRedirectToAccessDenied = context =>
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    return Task.CompletedTask;
+                };
+            });
+        builder.Services.AddAuthorization(authorization =>
+        {
+            authorization.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+        });
+    }
+
+    private static void Configure(WebApplication app)
+    {
+        app.Use(app.Services.GetRequiredService<DaemonLifetime>().CountRequest);
+        // Request failures are caught by ASP.NET Core and never reach the unhandled exception handler; report them here.
+        app.Use(async (HttpContext context, RequestDelegate next) =>
+        {
+            try
+            {
+                await next(context);
+            }
+            catch (Exception exception) when (!context.RequestAborted.IsCancellationRequested)
+            {
+                CrashReporting.Capture(exception);
+                throw;
+            }
+        });
+
+        app.UseAuthentication();
+        app.Use(ConnectionTrust.SignInLocalRequests);
+        // Static files and Swagger are not endpoints, so the authorization fallback policy does not cover them; the gate does.
+        app.Use(LoginGate.InvokeAsync);
+        app.UseSwagger();
+        app.UseSwaggerUI(swagger =>
+        {
+            swagger.SwaggerEndpoint("/swagger/v1/swagger.json", "GitHub Downloader API v1");
+            swagger.RoutePrefix = "swagger";
+        });
+
+        app.UseDefaultFiles();
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            // Always revalidate, so the browser never serves an old UI after an update. ETag/304 keeps it cheap.
+            OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache, must-revalidate"
+        });
+        app.UseAuthorization();
+        app.MapControllers();
+        app.MapGet("/health", () => "Healthy").AllowAnonymous();
+    }
 }
-
-app.Run();

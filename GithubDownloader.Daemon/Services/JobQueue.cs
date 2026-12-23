@@ -36,6 +36,9 @@ public sealed class JobContext
     /// <summary>The reason shown to clients when the job returns false.</summary>
     public string? Error { get; set; }
 
+    /// <summary>The last message that names a failure, usually the package manager's own words.</summary>
+    public string? LastProblem { get; private set; }
+
     public void Status(string message)
     {
         if (string.IsNullOrWhiteSpace(message)) return;
@@ -47,6 +50,8 @@ public sealed class JobContext
     public void Detail(string message)
     {
         if (string.IsNullOrWhiteSpace(message)) return;
+        if (message.Contains("fail", StringComparison.OrdinalIgnoreCase) || message.Contains("error", StringComparison.OrdinalIgnoreCase)
+            || message.StartsWith("E: ", StringComparison.Ordinal)) LastProblem = message;
         _job.Tracker.Log(message, "detail");
         _queue.NotifyChanged(_job);
     }
@@ -56,6 +61,15 @@ public sealed class JobContext
         _job.Tracker.SetOperationProgress(progress);
         _queue.NotifyChanged(_job);
     }
+
+    public void ItemFinished(JobItemResult result)
+    {
+        _job.AddResult(result);
+        _queue.NotifyChanged(_job);
+    }
+
+    /// <summary>Starts counting items from the beginning, for a job that works in two passes.</summary>
+    public void BeginItems(int count) => _job.Tracker.BeginItems(count);
 
     /// <summary>Returns null if there is no answer: refused, timed out, or the client is gone.</summary>
     public Task<string?> AskAsync(string kind, string text, IReadOnlyList<string> choices) =>
@@ -79,6 +93,19 @@ public sealed class Job
     public JobState State { get; internal set; }
     public string? Error { get; internal set; }
     public OperationTracker Tracker { get; } = new();
+
+    private readonly List<JobItemResult> _results = [];
+
+    public IReadOnlyList<JobItemResult> Results
+    {
+        get { lock (_results) return _results.ToArray(); }
+    }
+
+    internal void AddResult(JobItemResult result)
+    {
+        lock (_results) _results.Add(result);
+    }
+
     public bool IsFinished => State is JobState.Succeeded or JobState.Failed or JobState.Cancelled;
 
     /// <summary>Completes when the job has finished in any way; never fails.</summary>
@@ -106,7 +133,8 @@ public sealed class JobQueue : IAsyncDisposable
 
     private readonly object _lock = new();
     private readonly List<Job> _jobs = [];
-    private readonly HashSet<string> _clients = new(StringComparer.Ordinal);
+    // How many connections each client has; a new one may open before the old one is noticed to be gone.
+    private readonly Dictionary<string, int> _clients = new(StringComparer.Ordinal);
     private Task _worker = Task.CompletedTask;
     private bool _stopping;
 
@@ -199,16 +227,22 @@ public sealed class JobQueue : IAsyncDisposable
 
     public void ClientConnected(string clientId)
     {
-        lock (_lock) _clients.Add(clientId);
+        lock (_lock) _clients[clientId] = _clients.GetValueOrDefault(clientId) + 1;
     }
 
     public void ClientDisconnected(string clientId)
     {
-        lock (_lock) _clients.Remove(clientId);
+        lock (_lock)
+        {
+            int left = _clients.GetValueOrDefault(clientId) - 1;
+            if (left > 0) _clients[clientId] = left;
+            else _clients.Remove(clientId);
+        }
     }
 
     internal async Task<string?> AskAsync(Job job, string kind, string text, IReadOnlyList<string> choices, CancellationToken cancellation)
     {
+        if (job.Request.ClientId is null) return null;
         TaskCompletionSource<string?> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_lock)
         {
@@ -224,7 +258,7 @@ public sealed class JobQueue : IAsyncDisposable
             while (true)
             {
                 bool connected;
-                lock (_lock) connected = job.Request.ClientId is string client && _clients.Contains(client);
+                lock (_lock) connected = job.Request.ClientId is string client && _clients.ContainsKey(client);
                 if (connected) disconnected.Reset();
                 else disconnected.Start();
                 TimeSpan left = PromptTimeout - waited.Elapsed;
@@ -249,6 +283,19 @@ public sealed class JobQueue : IAsyncDisposable
                 job.Answer = null;
             }
             NotifyChanged(job);
+        }
+    }
+
+    /// <param name="clientId">The client that asks; the open question is only shown to the one that started the job.</param>
+    public JobResponse ToResponse(Job job, string? clientId, long afterSequence = 0)
+    {
+        lock (_lock)
+        {
+            JobPromptResponse? prompt = job.Prompt is not null && clientId is not null && clientId == job.Request.ClientId
+                ? new JobPromptResponse(job.Prompt.Id, job.Prompt.Kind, job.Prompt.Text, job.Prompt.Choices.ToList()) : null;
+            return new JobResponse(job.Id, job.Request.Kind, job.Request.Targets.ToList(), job.Request.Title, job.Request.Origin,
+                job.State.ToString().ToLowerInvariant(), job.CreatedAt, job.Error, job.Prompt is not null, prompt,
+                job.Tracker.Snapshot(afterSequence), job.Results.ToList());
         }
     }
 

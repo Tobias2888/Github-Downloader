@@ -1,53 +1,88 @@
+using GithubDownloader.Core.Configuration;
+using GithubDownloader.Core.Contracts;
+using GithubDownloader.Daemon.Hosting;
+using GithubDownloader.Daemon.Services;
 using LoggerLib;
 using Microsoft.AspNetCore.Mvc;
-using GithubDownloader.Core.Contracts;
-using GithubDownloader.Daemon.Services;
 
 namespace GithubDownloader.Daemon.Controllers;
 
 [ApiController]
-[Route("api/[controller]")]
+[Route("api/config")]
 [Produces("application/json")]
-public class ConfigController : ControllerBase
+public sealed class ConfigController(JobService jobs) : ControllerBase
 {
-    private readonly IGithubDownloaderService _service;
+    private const string DownloadName = "github-downloader-config.zip";
+    private const long MaxUploadBytes = 2L * 1024 * 1024 * 1024;
 
-    public ConfigController(IGithubDownloaderService service)
-    {
-        _service = service;
-    }
-
+    [LocalOnly]
     [HttpPost("export")]
-    [ProducesResponseType(typeof(ConfigOperationResponse), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult<ConfigOperationResponse>> ExportConfig([FromBody] ExportConfigRequest request)
+    public async Task<ConfigOperationResponse> Export(ExportConfigRequest request)
     {
+        if (!Path.IsPathFullyQualified(request.DestinationPath)) throw new ArgumentException("Choose a file by its full path.");
+        if (!Enum.TryParse(request.Installers, ignoreCase: true, out InstallerExportMode mode) || !Enum.IsDefined(mode))
+            throw new ArgumentException("Choose none, newest or all installers.");
+        await ExportAsync(request.DestinationPath, mode);
+        return new ConfigOperationResponse(true, "Configuration exported.");
+    }
+
+    [LocalOnly]
+    [HttpPost("import")]
+    public async Task<ConfigOperationResponse> Import(ImportConfigRequest request)
+    {
+        await jobs.ImportAsync(request.SourcePath, HttpContext.Origin());
+        return new ConfigOperationResponse(true, "Configuration imported.");
+    }
+
+    /// <summary>Export for the web UI, which gets the file itself instead of naming a place on the server.</summary>
+    [HttpGet("download")]
+    public async Task<IActionResult> Download()
+    {
+        string file = TemporaryFile(".zip");
         try
         {
-            ConfigOperationResponse result = await _service.ExportConfigAsync(request.DestinationPath);
-            return Ok(result);
+            await ExportAsync(file, InstallerExportMode.None);
+            // Deleted by the system when the response has been sent.
+            return File(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.DeleteOnClose), "application/zip", DownloadName);
         }
-        catch (Exception ex)
+        catch
         {
-            _ = Logger.LogE($"Failed to export configuration ({ex.GetType().Name})");
-            return BadRequest(new ErrorResponse("Failed to export configuration", ex.Message));
+            System.IO.File.Delete(file);
+            throw;
         }
     }
 
-    [HttpPost("import")]
-    [ProducesResponseType(typeof(ConfigOperationResponse), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult<ConfigOperationResponse>> ImportConfig([FromBody] ImportConfigRequest request)
+    /// <summary>Import for the web UI: the request body is the file.</summary>
+    [HttpPost("upload")]
+    [RequestSizeLimit(MaxUploadBytes)]
+    public async Task<ConfigOperationResponse> Upload(string name)
     {
+        string extension = ConfigurationArchive.IsTarGzip(name) ? ".tar.gz"
+            : Path.GetExtension(name).ToLowerInvariant() is ".zip" or ".json" ? Path.GetExtension(name).ToLowerInvariant()
+            : throw new ArgumentException("Choose a .zip, .tar.gz or .json file.");
+        string file = TemporaryFile(extension);
         try
         {
-            ConfigOperationResponse result = await _service.ImportConfigAsync(request.SourcePath);
-            return Ok(result);
+            await using (FileStream stream = new(file, FileMode.CreateNew, FileAccess.Write)) await Request.Body.CopyToAsync(stream, HttpContext.RequestAborted);
+            await jobs.ImportAsync(file, HttpContext.Origin());
+            return new ConfigOperationResponse(true, "Configuration imported.");
         }
-        catch (Exception ex)
-        {
-            _ = Logger.LogE($"Failed to import configuration ({ex.GetType().Name})");
-            return BadRequest(new ErrorResponse("Failed to import configuration", ex.Message));
-        }
+        finally { System.IO.File.Delete(file); }
+    }
+
+    private static async Task ExportAsync(string path, InstallerExportMode mode)
+    {
+        FileManager.SaveRepos();
+        await Task.Run(() => ConfigurationArchive.Export(path, mode, FileManager.AppdataPath));
+        _ = Logger.LogI("Configuration exported");
+    }
+
+    // In the data folder, because the system's temporary folder is open to other users.
+    private static string TemporaryFile(string extension)
+    {
+        string directory = Path.Join(FileManager.AppdataPath, "transfer");
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(directory);
+        else Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return Path.Join(directory, Guid.NewGuid().ToString("N") + extension);
     }
 }

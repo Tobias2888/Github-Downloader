@@ -1,125 +1,90 @@
+using GithubDownloader.Core;
+using GithubDownloader.Core.Configuration;
+using GithubDownloader.Core.Contracts;
 using GithubDownloader.Core.Diagnostics;
+using GithubDownloader.Daemon.Services;
 using LoggerLib;
 using Microsoft.AspNetCore.Mvc;
-using GithubDownloader.Core.Contracts;
-using GithubDownloader.Daemon.Services;
 
 namespace GithubDownloader.Daemon.Controllers;
 
 [ApiController]
-[Route("api/[controller]")]
+[Route("api/settings")]
 [Produces("application/json")]
-public class SettingsController : ControllerBase
+public sealed class SettingsController(SharedSettingsService settings, RepositoryService repositories, DaemonState state) : ControllerBase
 {
-    private readonly IGithubDownloaderService _service;
+    [HttpGet]
+    public SharedSettingsResponse Get() => settings.ToResponse();
 
-    public SettingsController(IGithubDownloaderService service)
-    {
-        _service = service;
-    }
+    [HttpPatch]
+    public SharedSettingsResponse Update(UpdateSharedSettingsRequest request) => settings.Update(request);
 
     [HttpGet("info")]
-    [ProducesResponseType(typeof(SettingsInfoResponse), StatusCodes.Status200OK)]
-    public async Task<ActionResult<SettingsInfoResponse>> GetInfo()
-    {
-        SettingsInfoResponse info = await _service.GetSettingsInfoAsync();
-        return Ok(info);
-    }
+    public SettingsInfoResponse GetInfo() => new(AppInfo.Version, repositories.Select(null).Length);
 
     [HttpGet("pat")]
-    [ProducesResponseType(typeof(PatStatusResponse), StatusCodes.Status200OK)]
-    public async Task<ActionResult<PatStatusResponse>> GetPatStatus()
+    public PatStatusResponse GetPatStatus()
     {
-        PatStatusResponse status = await _service.GetPatStatusAsync();
-        return Ok(status);
+        bool exists = !string.IsNullOrEmpty(AccessToken.Lookup());
+        return new PatStatusResponse(exists, BackgroundKeyringAccessTokenStore.IsLocked);
     }
 
     [HttpPost("pat")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
-    public async Task<IActionResult> SetPat([FromBody] SetPatRequest request)
+    public IActionResult SetPat(SetPatRequest request)
     {
-        try
-        {
-            if (string.IsNullOrWhiteSpace(request.Pat))
-                return BadRequest(new ErrorResponse("Invalid request", "Personal access token cannot be empty"));
-
-            await _service.StorePatAsync(request.Pat);
-            return NoContent();
-        }
-        catch (Exception ex)
-        {
-            _ = Logger.LogE($"Failed to store personal access token ({ex.GetType().Name})");
-            return BadRequest(new ErrorResponse("Failed to store personal access token", ex.Message));
-        }
+        if (string.IsNullOrWhiteSpace(request.Pat)) throw new ArgumentException("The personal access token cannot be empty.");
+        return ChangePat(() => AccessToken.Store.Store(request.Pat.Trim()), "saved");
     }
 
     [HttpDelete("pat")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    public async Task<IActionResult> RemovePat()
+    public IActionResult RemovePat() => ChangePat(AccessToken.Store.Clear, "removed");
+
+    private IActionResult ChangePat(Action change, string done)
     {
-        await _service.ClearPatAsync();
+        try
+        {
+            change();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // The keyring library throws plain exceptions; their text can be shown but never holds the token.
+            _ = Logger.LogE($"Personal access token could not be {done} ({exception.GetType().Name})");
+            return StatusCode(StatusCodes.Status500InternalServerError,
+                new ErrorResponse($"The token could not be {done}", "Unlock or set up the system keyring and try again."));
+        }
+        _ = Logger.LogI($"Personal access token {done}");
         return NoContent();
     }
 
     /// <summary>What is sent to Crashdesk (off, crashes or crashesAndLogs; null if not chosen yet) and where.</summary>
     [HttpGet("crash-reports")]
-    [ProducesResponseType(typeof(CrashReportsResponse), StatusCodes.Status200OK)]
-    public ActionResult<CrashReportsResponse> GetCrashReports()
+    public CrashReportsResponse GetCrashReports()
     {
-        DiagnosticsSettings settings = DiagnosticsSettings.Load();
-        return Ok(new CrashReportsResponse(LevelName(settings.Level), settings.CustomServer, settings.Server,
-            DiagnosticsSettings.DefaultServer, CrashReporting.ConsentQuestion, CrashReporting.ConsentDetails));
+        DiagnosticsSettings diagnostics = DiagnosticsSettings.Load();
+        return new CrashReportsResponse(DaemonState.LevelName(diagnostics.Level), diagnostics.CustomServer, diagnostics.Server,
+            DiagnosticsSettings.DefaultServer, CrashReporting.ConsentQuestion, CrashReporting.ConsentDetails);
     }
 
     [HttpPut("crash-reports")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status500InternalServerError)]
-    public IActionResult SetCrashReports([FromBody] SetCrashReportsRequest request)
+    public IActionResult SetCrashReports(SetCrashReportsRequest request)
     {
-        DiagnosticsLevel? level = request.Level switch
+        DiagnosticsLevel level = request.Level switch
         {
             "off" => DiagnosticsLevel.Off,
             "crashes" => DiagnosticsLevel.Crashes,
             "crashesAndLogs" => DiagnosticsLevel.CrashesAndLogs,
-            _ => null
+            _ => throw new ArgumentException("Choose off, crashes or crashesAndLogs.")
         };
-        if (level is null)
-        {
-            return BadRequest(new ErrorResponse("Unknown choice", "Choose off, crashes or crashesAndLogs."));
-        }
-
-        try
-        {
-            CrashReporting.Save(level.Value, request.CustomServer);
-            return NoContent();
-        }
-        catch (ArgumentException ex)
-        {
-            return BadRequest(new ErrorResponse("Invalid server address", ex.Message));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _ = Logger.LogE($"Failed to save crash reporting setting ({ex.GetType().Name})");
-            return StatusCode(StatusCodes.Status500InternalServerError,
-                new ErrorResponse("Failed to save crash report setting", ex.Message));
-        }
+        CrashReporting.Save(level, request.CustomServer);
+        state.NotifyChanged();
+        return NoContent();
     }
 
-    private static string? LevelName(DiagnosticsLevel? level) => level switch
-    {
-        DiagnosticsLevel.Off => "off",
-        DiagnosticsLevel.Crashes => "crashes",
-        DiagnosticsLevel.CrashesAndLogs => "crashesAndLogs",
-        _ => null
-    };
-
     [HttpPost("clear-data")]
-    [ProducesResponseType(typeof(ClearDataResponse), StatusCodes.Status200OK)]
-    public async Task<ActionResult<ClearDataResponse>> ClearData()
+    public ClearDataResponse ClearData()
     {
-        ClearDataResponse result = await _service.ClearAllDataAsync();
-        return Ok(result);
+        repositories.Clear();
+        _ = Logger.LogI("Application data cleared");
+        return new ClearDataResponse(true, "All data cleared successfully");
     }
 }

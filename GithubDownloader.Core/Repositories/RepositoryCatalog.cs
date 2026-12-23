@@ -12,13 +12,16 @@ internal sealed class RepositoryCatalog(Action save) : IDisposable
     private ObservableCollection<Repo> _repos = [];
     private readonly HashSet<Repo> _watched = [];
     private bool _watching;
+
+    public event Action<Repo>? RepositoryChanged;
+    public event Action? ListChanged;
     private static readonly HashSet<string> PersistedProperties =
     [
         nameof(Repo.AssetName), nameof(Repo.AssetRule), nameof(Repo.ExcludedFromDownloadAll),
         nameof(Repo.TargetTag), nameof(Repo.IncludePrereleases), nameof(Repo.Tag), nameof(Repo.DownloadPath),
         nameof(Repo.SaveFileAnyway), nameof(Repo.AutoExtract), nameof(Repo.CreateArchiveLauncher),
         nameof(Repo.ArchiveInstallation), nameof(Repo.NewFileName), nameof(Repo.InstalledDebianPackage),
-        nameof(Repo.InstalledArchPackage), nameof(Repo.CurrentInstallTag), nameof(Repo.LastDownloadTag)
+        nameof(Repo.InstalledArchPackage), nameof(Repo.CurrentInstallTag), nameof(Repo.LastDownloadTag), nameof(Repo.InstalledAppImageId), nameof(Repo.DesktopEntryArguments)
     ];
 
     public ObservableCollection<Repo> Repos
@@ -32,6 +35,7 @@ internal sealed class RepositoryCatalog(Action save) : IDisposable
             Dispose();
             _repos = value;
             if (resume) Watch();
+            ListChanged?.Invoke();
         }
     }
 
@@ -59,6 +63,7 @@ internal sealed class RepositoryCatalog(Action save) : IDisposable
         SynchronizeSubscriptions();
         _ = Logger.LogD($"Repository list changed: {args.Action}");
         save();
+        ListChanged?.Invoke();
     }
 
     private void PropertyChanged(object? sender, PropertyChangedEventArgs args)
@@ -69,6 +74,7 @@ internal sealed class RepositoryCatalog(Action save) : IDisposable
             _ = Logger.LogD($"Repository setting changed: {name}");
             save();
         }
+        if (sender is Repo repo) RepositoryChanged?.Invoke(repo);
     }
 
     public void Dispose()

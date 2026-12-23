@@ -1,3 +1,4 @@
+using LoggerLib;
 using SecretsLib;
 
 namespace GithubDownloader.Core.Configuration;
@@ -24,6 +25,48 @@ public sealed class KeyringAccessTokenStore : IAccessTokenStore
     private const string Key = "pat";
 
     public string? Lookup() => SecretsManager.LookupSecret(Key);
+
+    public void Store(string token) => SecretsManager.StoreSecret(Key, token);
+
+    public void Clear() => SecretsManager.ClearSecret(Key);
+}
+
+/// <summary>
+/// The keyring for a background service: never asks the user to unlock it by itself. While it is locked, requests
+/// go out without a token, and the next lookup tries again.
+/// </summary>
+public sealed class BackgroundKeyringAccessTokenStore : IAccessTokenStore
+{
+    private const string Key = "pat";
+    private static volatile bool _isLocked;
+
+    /// <summary>True if the last lookup found a token that a locked keyring holds.</summary>
+    public static bool IsLocked => _isLocked;
+
+    public static event Action? LockedChanged;
+
+    public string? Lookup()
+    {
+        string? token;
+        bool locked;
+        try
+        {
+            token = SecretsManager.LookupSecretWithoutPrompt(Key, out locked);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // No keyring service, as on a machine without a desktop. Public repositories work without a token.
+            _ = Logger.LogW($"The keyring is not available ({exception.GetType().Name})");
+            return null;
+        }
+        if (_isLocked != locked)
+        {
+            _isLocked = locked;
+            _ = Logger.LogW(locked ? "The keyring is locked; GitHub requests are sent without the access token" : "The keyring is unlocked again");
+            LockedChanged?.Invoke();
+        }
+        return token;
+    }
 
     public void Store(string token) => SecretsManager.StoreSecret(Key, token);
 

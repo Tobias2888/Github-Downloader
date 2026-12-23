@@ -174,23 +174,29 @@ internal sealed class ReleaseService(Func<string, Task<HttpResponseMessage?>> re
         if (response == null || response.draft)
         {
             _ = Logger.LogD("Repository has no available release");
-            repo.HasRelease = false;
-            repo.ReplaceAssets([], []);
-            repo.Tag = "";
-            repo.LatestChangelog = "";
-            repo.ReleaseDate = "";
+            lock (UpdateManager.RepositoriesLock)
+            {
+                repo.HasRelease = false;
+                repo.ReplaceAssets([], []);
+                repo.Tag = "";
+                repo.LatestChangelog = "";
+                repo.ReleaseDate = "";
+            }
             statusText(repo.ReleaseStatus);
             return true;
         }
 
         Assets[] assets = response.assets ?? [];
-        repo.ReplaceAssets(assets.Select(asset => asset.name), assets.Select(asset => asset.url));
-        repo.LatestChangelog = response.body ?? "";
-        repo.ReleaseDate = response.published_at ?? "";
-        repo.HasRelease = true;
-        // Set Tag last: it is a persisted property, so its change triggers SaveRepos()
-        // and this writes the whole, fully-updated release state to disk.
-        repo.Tag = response.tag_name;
+        lock (UpdateManager.RepositoriesLock)
+        {
+            repo.ReplaceAssets(assets.Select(asset => asset.name), assets.Select(asset => asset.url));
+            repo.LatestChangelog = response.body ?? "";
+            repo.ReleaseDate = response.published_at ?? "";
+            repo.HasRelease = true;
+            // Set Tag last: it is a persisted property, so its change triggers SaveRepos()
+            // and this writes the whole, fully-updated release state to disk.
+            repo.Tag = response.tag_name;
+        }
         if (WindowsSelfUpdate.IsSelfUpdate(repo))
             WindowsSelfUpdate.ReconcileInstalledVersions([repo], AppInfo.Version);
 
