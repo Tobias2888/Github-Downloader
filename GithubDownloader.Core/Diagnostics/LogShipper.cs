@@ -10,7 +10,7 @@ namespace GithubDownloader.Core.Diagnostics;
 /// Sends this run's log to Crashdesk: its lines to /logs every 30 seconds (searchable, live), and the whole file to
 /// /logfile when the process ends. A file that could not be uploaded then (process killed, offline, over the
 /// hourly limit) is uploaded at the next start. When the logger starts a new file, the finished one is uploaded
-/// and sending continues with the new one. The computer name is never sent, and the home folder is
+/// and sending continues with the new one. The header with the computer name is left out, and the home folder is
 /// replaced with "~".
 /// </summary>
 internal sealed partial class LogShipper : IDisposable
