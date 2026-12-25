@@ -18,11 +18,15 @@ public static class CrashReporting
         "Crash reports contain the error, where in the program it happened, the app version and your operating system. " +
         "The error text can contain file paths and names. " +
         "If you also send logs, they show what the app did and contain personal data: repository, file and folder names, " +
-        "package manager output, user names, and the user names and IP addresses of everyone who logs in to the web UI. " +
+        "package manager output, user names, this computer's network addresses, the user names and IP addresses of everyone who logs in to the web UI, and the IP addresses of failed logins. " +
         "They carry a random ID of this installation, and the current log is sent from its start, including what was logged before you agreed. " +
         "The home folder of the account the app runs as is shown as ~. The app does not log passwords or your access token. " +
-        "Everything goes to the Crashdesk server of GitHub Downloader, or to your own Crashdesk server if you set one. " +
+        "Everything goes to the Crashdesk server of Tobias Hofinger (Austria, github.flashy834@passmail.net), who uses it to fix errors and deletes it after 90 days, " +
+        "or to another Crashdesk server if you set one. That server also sees your IP address. " +
         "You can change this at any time in the settings.";
+
+    /// <summary>Says who is responsible, the legal basis, how long data is kept and the user's rights.</summary>
+    public const string PrivacyNotice = "https://github.com/Tobias2888/Github-Downloader/blob/main/docs/privacy.md";
 
     /// <summary>Crashdesk's rules for a stack frame; other characters are replaced.</summary>
     private static readonly Regex FrameCharacters = new(@"[^\w .+\-~:<>,*&()\[\]/@$]", RegexOptions.Compiled);
@@ -71,6 +75,9 @@ public static class CrashReporting
         };
     }
 
+    /// <summary>The ID that logs of this installation carry, for asking for their deletion; null if none was saved yet.</summary>
+    public static string? SavedInstallId => DiagnosticsSettings.Load() is { IsInstallIdSaved: true } settings ? settings.InstallId : null;
+
     /// <summary>Returns the saved choice, or null if the user has not chosen yet.</summary>
     public static DiagnosticsLevel? LoadLevel() => DiagnosticsSettings.Load().Level;
 
@@ -107,7 +114,7 @@ public static class CrashReporting
         DiagnosticsSettings settings;
         lock (Gate)
         {
-            settings = DiagnosticsSettings.Load() with { Level = level, CustomServer = server };
+            settings = DiagnosticsSettings.Load() with { Level = level, CustomServer = server, IsInstallIdSaved = true };
             Directory.CreateDirectory(FileManager.AppdataPath);
             settings.Save();
             _settings = settings;

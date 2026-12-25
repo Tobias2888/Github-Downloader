@@ -13,6 +13,8 @@ internal static class ArgCrashReports
         if (args.Length == 1)
         {
             output.WriteLine(Describe(DiagnosticsSettings.Load()));
+            if (CrashReporting.SavedInstallId is string id) output.WriteLine($"Installation ID (logs carry it): {id}");
+            output.WriteLine($"Privacy notice: {CrashReporting.PrivacyNotice}");
             return CliArgs.Success;
         }
 
@@ -78,6 +80,7 @@ internal static class ArgCrashReports
         if (redirected || CrashReporting.LoadLevel() is not null) return false;
 
         output.WriteLine(CrashReporting.ConsentDetails.Replace("in the settings", $"with {AppInfo.CliName} crash-reports"));
+        output.WriteLine($"Privacy notice: {CrashReporting.PrivacyNotice}");
         output.Write($"{CrashReporting.ConsentQuestion} [n]othing, [c]rash reports, crash reports and [l]ogs [N/c/l] ");
         string? answer = input.ReadLine();
         if (answer is null) return false;

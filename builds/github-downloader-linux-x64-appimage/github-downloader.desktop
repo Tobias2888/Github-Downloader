@@ -1,8 +1,8 @@
 [Desktop Entry]
 StartupWMClass=github-downloader
 Name=Github Downloader
-Comment=Download Gihub-releases
-Comment[de]=Lade Github-releases herunter
+Comment=Download GitHub releases
+Comment[de]=Lade GitHub-Releases herunter
 GenericName=Download Manager
 Exec=Github-Downloader
 Icon=icon
