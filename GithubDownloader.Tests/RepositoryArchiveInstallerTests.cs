@@ -29,7 +29,7 @@ public sealed class RepositoryArchiveInstallerTests : IDisposable
 
     private Repo CreateRepo() => new()
     {
-        Url = "https://github.com/owner/example.app", Name = "owner/example.app",
+        Url = "https://api.github.com/repos/owner/example.app/releases/latest", Name = "owner/example.app",
         DownloadPath = Path.Combine(_root, "downloads"), AutoExtract = true, Tag = "v2", CurrentInstallTag = "v1"
     };
 

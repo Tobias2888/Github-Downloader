@@ -153,10 +153,11 @@ public static class Program
                     urls = [repos[repoId].Url];
                 }
 
-                await JobRunner.RunAsync(await ConnectAsync(), new StartJobRequest(JobKinds.Search, urls), Console.Out, Console.Error);
+                JobResponse search = await JobRunner.RunAsync(await ConnectAsync(), new StartJobRequest(JobKinds.Search, urls), Console.Out, Console.Error);
+                if (search.State == JobStates.Cancelled) return CliArgs.Failure;
                 int count = (await GetReposAsync(client)).Count(repo => (urls is null || urls.Contains(repo.Url)) && !repo.IsUpToDate);
                 Console.WriteLine($"{count} updates available execute {AppInfo.CliName} list repos to view details");
-                return CliArgs.Success;
+                return search.State == JobStates.Succeeded ? CliArgs.Success : CliArgs.Failure;
             }
 
             case "update":
@@ -276,7 +277,8 @@ public static class Program
         string? password = asksForPassword ? await SudoPassword.AskIfNeededAsync(client) : null;
         JobResponse job = await JobRunner.RunAsync(client, new StartJobRequest(reinstall ? JobKinds.Reinstall : JobKinds.Update, urls,
             SkipExcluded: urls is null, Password: password), Console.Out, Console.Error, title);
-        if (job.State == JobStates.Succeeded) return CliArgs.Success;
+        // After a failed check it is not known whether everything is up to date. Reinstalling did what was asked.
+        if (job.State == JobStates.Succeeded) return reinstall || check.State == JobStates.Succeeded ? CliArgs.Success : CliArgs.Failure;
 
         if (job.State == JobStates.Failed)
             Console.Error.WriteLine($"{(reinstall ? "Reinstall" : "Update")} failed. For details run: {AppInfo.CliName} daemon logs --job {job.Id}");

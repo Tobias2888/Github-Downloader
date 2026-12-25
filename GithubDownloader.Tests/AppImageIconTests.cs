@@ -50,6 +50,9 @@ public sealed class AppImageIconTests : IDisposable
     [InlineData("ln -s missing.png squashfs-root/.DirIcon")]
     [InlineData("ln -s .DirIcon squashfs-root/.DirIcon")]
     [InlineData("ln -s /etc/hostname squashfs-root/.DirIcon")]
+    [InlineData("ln -s /etc squashfs-root/usr; ln -s usr/passwd squashfs-root/.DirIcon")]
+    [InlineData("mkdir ../outside-$$; echo secret > ../outside-$$/icon.png; ln -s ../../outside-$$ squashfs-root/usr; ln -s usr/icon.png squashfs-root/.DirIcon")]
+    [InlineData("ln -s loop squashfs-root/loop; ln -s loop/icon.png squashfs-root/.DirIcon")]
     public async Task UnusableDirIconFallsBackToTheDesktopEntryIcon(string command)
     {
         if (!OperatingSystem.IsLinux()) return;
@@ -61,6 +64,31 @@ public sealed class AppImageIconTests : IDisposable
             echo Icon=org.example.App > squashfs-root/app.desktop
             """);
         Assert.Equal("app", await ExtractIconAsync(appImage));
+    }
+
+    [Fact]
+    public async Task LinkedFoldersInsideTheAppImageWork()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        // Some AppImages extract to AppDir and only link squashfs-root to it.
+        string appImage = CreateAppImage("linked-folder", """
+            mkdir -p AppDir/usr/share/icons AppDir/usr/lib
+            ln -s AppDir squashfs-root
+            echo linked > AppDir/usr/share/icons/app.png
+            ln -s ../share/icons AppDir/usr/lib/icons
+            ln -s usr/lib/icons/app.png AppDir/.DirIcon
+            """);
+        Assert.Equal("linked", await ExtractIconAsync(appImage));
+    }
+
+    [Fact]
+    public async Task AnExtractedFolderThatIsALinkToTheOutsideIsIgnored()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        string outside = Path.Combine(_root, "outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, ".DirIcon"), "secret");
+        Assert.Null(await ExtractIconAsync(CreateAppImage("linked-root", $"ln -s '{outside}' squashfs-root")));
     }
 
     [Fact]

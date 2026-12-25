@@ -35,6 +35,15 @@ internal static class CliArgs
         return true;
     }
 
+    /// <summary>Makes a path absolute, because the daemon runs in another folder.</summary>
+    internal static bool TryGetFullPath(string value, TextWriter error, out string path)
+    {
+        path = value.Length == 0 ? "" : Path.GetFullPath(value);
+        if (path.Length > 0) return true;
+        error.WriteLine("The path is empty.");
+        return false;
+    }
+
     internal static int UnknownCommand(string command, TextWriter error)
     {
         error.WriteLine($"Unknown command '{command}'. Run {AppInfo.CliName} --help for usage.");

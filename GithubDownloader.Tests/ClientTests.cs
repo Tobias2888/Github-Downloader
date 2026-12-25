@@ -50,6 +50,28 @@ public sealed class ClientTests
     }
 
     [Fact]
+    public async Task AFailedCheckIsNotReportedAsSuccess()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        await using DaemonProcess daemon = await new DaemonProcess(Repository("owner/one")) { Offline = true }.StartAsync();
+        foreach (string[] args in new[] { new[] { "check" }, ["check", "0"], ["update", "--all"], ["update", "0"] })
+        {
+            (int code, string _, string error) = await daemon.RunCliAsync(args);
+            Assert.True(code == 1, $"{string.Join(' ', args)} returned {code}: {error}");
+            Assert.Contains("Failed to check releases for owner/one", error);
+        }
+    }
+
+    [Fact]
+    public async Task ACheckOfNothingSucceeds()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        await using DaemonProcess daemon = await new DaemonProcess { Offline = true }.StartAsync();
+        Assert.Equal(0, (await daemon.RunCliAsync("check")).ExitCode);
+        Assert.Equal(0, (await daemon.RunCliAsync("update", "--all")).ExitCode);
+    }
+
+    [Fact]
     public async Task RepositoryCommandsChangeTheDaemonsState()
     {
         if (!OperatingSystem.IsLinux()) return;

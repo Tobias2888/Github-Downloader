@@ -110,7 +110,7 @@ public static class ArgRepo
                 }
 
                 // Store an absolute path: a relative one would resolve against wherever ghd runs next.
-                string downloadPath = Path.GetFullPath(args[3]);
+                if (!CliArgs.TryGetFullPath(args[3], error, out string downloadPath)) return CliArgs.Usage;
                 if (!Directory.Exists(downloadPath))
                 {
                     error.WriteLine($"Download path {downloadPath} does not exist");

@@ -279,6 +279,38 @@ public sealed class DaemonTests
         Assert.Equal(1, (await SendAsync<ReposListResponse>(client, HttpMethod.Get, "api/repositories")).TotalCount);
     }
 
+    [Theory]
+    [InlineData("https://evil.example/repos/owner/bad/releases/latest", null)]
+    [InlineData("https://api.github.com/repos/owner/bad/releases/latest", "https://evil.example/app.deb")]
+    public async Task ImportsWithAddressesOutsideGitHubAreRefusedAndChangeNothing(string url, string? download)
+    {
+        await using DaemonProcess daemon = await new DaemonProcess(Repository("owner/one")).StartAsync();
+        using HttpClient client = daemon.Client();
+        Repo bad = new() { Url = url, Name = "owner/bad" };
+        if (download is not null) bad.ReplaceAssets(["app.deb"], [download]);
+        string repositories = System.Text.Json.JsonSerializer.Serialize(new[] { Repository("owner/two"), bad });
+        string json = Path.Combine(daemon.Root, "repos.json");
+        string archive = Path.Combine(daemon.Root, "config.zip");
+        await File.WriteAllTextAsync(json, repositories);
+        using (System.IO.Compression.ZipArchive zip = System.IO.Compression.ZipFile.Open(archive, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            foreach ((string name, string content) in new[] { ("repos.json", repositories), ("settings.json", "{}") })
+            {
+                using StreamWriter writer = new(zip.CreateEntry(name).Open());
+                await writer.WriteAsync(content);
+            }
+        }
+
+        foreach (string file in new[] { json, archive })
+        {
+            using HttpResponseMessage refused = await client.PostAsJsonAsync("api/config/import", new ImportConfigRequest(file), ContractJson.Options);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Contains("The address of owner/bad does not belong to GitHub", await refused.Content.ReadAsStringAsync());
+        }
+        Assert.Equal("owner/one", Assert.Single((await SendAsync<ReposListResponse>(client, HttpMethod.Get, "api/repositories")).Repos).Name);
+        Assert.Equal("owner/one", Assert.Single(daemon.ReadRepositories()).Name);
+    }
+
     [Fact]
     public async Task FollowingTheLogShowsNewEntriesAndStoppingEndsConnections()
     {
