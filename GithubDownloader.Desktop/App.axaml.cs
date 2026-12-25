@@ -57,6 +57,7 @@ public partial class App : Application
         {
             MainViewModel.ConnectionProblem = Session.Problem;
             MainViewModel.IsServerMode = Session.IsServerMode;
+            MainViewModel.IsConnecting = Session.IsConnecting;
         };
         Session.JobChanged += Session_OnJobChanged;
         Session.SaveFailed += ShowProblem;

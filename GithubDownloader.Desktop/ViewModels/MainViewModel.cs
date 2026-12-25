@@ -68,6 +68,20 @@ public class MainViewModel : ViewModelBase
         }
     }
 
+    private bool _isConnecting;
+
+    /// <summary>The background service is still starting, so the repositories are not known yet.</summary>
+    public bool IsConnecting
+    {
+        get => _isConnecting;
+        set
+        {
+            if (_isConnecting == value) return;
+            _isConnecting = value;
+            OnPropertyChanged();
+        }
+    }
+
     private bool _isServerMode;
     public bool IsServerMode
     {

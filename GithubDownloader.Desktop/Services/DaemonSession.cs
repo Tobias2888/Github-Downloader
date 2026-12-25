@@ -72,6 +72,9 @@ public sealed class DaemonSession(Func<SharedSettings> settings) : IAsyncDisposa
 
     /// <summary>Why the daemon cannot be used, or null.</summary>
     public string? Problem { get; private set; }
+
+    /// <summary>True from the start until the daemon's state was received or cannot be; <see cref="Repos"/> is still empty.</summary>
+    public bool IsConnecting { get; private set; }
     public bool IsServerMode { get; private set; }
 
     /// <summary>Completes when the daemon's state was received or cannot be.</summary>
@@ -85,7 +88,7 @@ public sealed class DaemonSession(Func<SharedSettings> settings) : IAsyncDisposa
     public event Action? SettingsChanged;
     public event Action? LocalAppsChanged;
     public event Action? StatusChanged;
-    /// <summary>Raised when <see cref="Problem"/> changed.</summary>
+    /// <summary>Raised when <see cref="Problem"/> or <see cref="IsConnecting"/> changed.</summary>
     public event Action? ConnectionChanged;
     public event Action<JobResponse>? JobChanged;
     /// <summary>Raised with a message for the user when an edit could not be saved.</summary>
@@ -98,6 +101,8 @@ public sealed class DaemonSession(Func<SharedSettings> settings) : IAsyncDisposa
         Repos.CollectionChanged += Repos_OnCollectionChanged;
         client.EnableAnswers();
         _client = client;
+        IsConnecting = true;
+        ConnectionChanged?.Invoke();
         _connection = new DaemonConnection(client, OnEventAsync, OnUnavailableAsync);
         _connection.Start();
     }
@@ -131,6 +136,7 @@ public sealed class DaemonSession(Func<SharedSettings> settings) : IAsyncDisposa
     private async Task OnUnavailableAsync(DaemonUnavailableException exception) => await Dispatcher.UIThread.InvokeAsync(() =>
     {
         Problem = exception.Message;
+        IsConnecting = false;
         IsServerMode = exception is ServerModeException;
         foreach (JobResponse job in _jobs.Where(IsOpen).ToArray()) ChangeJob(Lost(job));
         ConnectionChanged?.Invoke();
@@ -141,6 +147,7 @@ public sealed class DaemonSession(Func<SharedSettings> settings) : IAsyncDisposa
     {
         Problem = null;
         IsServerMode = false;
+        IsConnecting = false;
         ConnectionChanged?.Invoke();
         ApplyStatus(snapshot.Status);
         ApplySettings(snapshot.Settings);

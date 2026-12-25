@@ -377,6 +377,18 @@ public sealed class OperationHistoryTests : IDisposable
         Assert.Equal(1, batch.SucceededCount);
     }
 
+    [Theory]
+    [InlineData(1223, "Not installed: the administrator prompt was declined.")]
+    [InlineData(2, "Installation failed (Win32Exception)")]
+    public async Task ADeclinedAdministratorPromptIsNamed(int error, string expected)
+    {
+        List<string> lines = [];
+        HistoryStatus status = await UpdateManager.RunRepositoryAsync(NewRepo(), _ => { }, lines.Add, downloadFile: WriteDownload,
+            installAsset: _ => throw new System.ComponentModel.Win32Exception(error), cachePath: _root);
+        Assert.Equal(HistoryStatus.Failed, status);
+        Assert.Equal(expected, lines.Last());
+    }
+
     [Fact]
     public async Task HistoryNeverCopiesPrivateUrlsPasswordsOrInstallerExceptionText()
     {
