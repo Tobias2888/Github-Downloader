@@ -54,7 +54,7 @@ sudo ghd daemon mode server   # also turns the web UI on, for the network, and p
 sudo ghd daemon mode user     # back to one service per user
 ```
 
-- Members of the `sudo`, `wheel` or `admin` group can log in to the web UI. For other groups, run `sudo systemctl edit github-downloader-server.service` and add:
+- Members of the `sudo`, `wheel` or `admin` group can log in to the web UI. For other groups, run `sudo systemctl edit ghdd.service` and add:
 
   ```ini
   [Service]
@@ -64,7 +64,7 @@ sudo ghd daemon mode user     # back to one service per user
 - **The web UI uses plain HTTP**, so passwords and the login cookie are sent unencrypted. Use a reverse proxy with HTTPS for access from other computers. To make the web UI reachable only for a proxy on the same computer: `sudo ghd daemon access local`.
 - The server has its own repository list, kept in root's home. To take over yours, export it before you switch and import it in the server's web UI.
 - Without the web UI, use `sudo ghd`. The desktop app cannot be used in server mode.
-- See what it does with `sudo ghd daemon logs --follow` or `sudo journalctl -u github-downloader-server.service`.
+- See what it does with `sudo ghd daemon logs --follow` or `sudo journalctl -u ghdd.service`.
 
 ## Building from source
 

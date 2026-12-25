@@ -2,8 +2,9 @@
 # None of this restarts a running daemon on an update: it may be the one installing it, and it restarts itself
 # as soon as no job is running.
 
-user_unit=github-downloader.service
-server_unit=github-downloader-server.service
+# Units of users and of the system are separate in systemd, so both can have the same name.
+user_unit=ghdd.service
+server_unit=ghdd.service
 server_link=/etc/systemd/system/multi-user.target.wants/$server_unit
 # Carries the mode from a removed package to the one that replaces it. /run is emptied at every boot.
 mode_file=/run/github-downloader.mode

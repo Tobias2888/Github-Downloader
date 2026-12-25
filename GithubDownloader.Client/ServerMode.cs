@@ -5,8 +5,9 @@ namespace GithubDownloader.Client;
 /// <summary>The choice between a daemon for each user and one for the whole computer, made with "ghd daemon mode".</summary>
 public static class ServerMode
 {
-    public const string ServerUnit = "github-downloader-server.service";
-    public const string UserUnit = "github-downloader.service";
+    // Units of the system and of users are separate in systemd, so both can have the same name.
+    public const string ServerUnit = "ghdd.service";
+    public const string UserUnit = "ghdd.service";
 
     /// <summary>systemd creates this link when the server's unit is enabled; everyone can see it.</summary>
     internal static string EnabledLink { get; set; } = "/etc/systemd/system/multi-user.target.wants/" + ServerUnit;

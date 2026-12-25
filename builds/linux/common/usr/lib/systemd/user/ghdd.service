@@ -3,7 +3,7 @@ Description=GitHub Downloader
 # Not for the accounts that login screens and services run under, and not for root, who can turn on server mode.
 ConditionUser=!@system
 # In server mode one system service does the work for the whole computer.
-ConditionPathExists=!/etc/systemd/system/multi-user.target.wants/github-downloader-server.service
+ConditionPathExists=!/etc/systemd/system/multi-user.target.wants/ghdd.service
 
 [Service]
 Type=exec
