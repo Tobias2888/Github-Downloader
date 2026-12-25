@@ -115,13 +115,17 @@ public record PatStatusResponse(
     bool Locked = false
 );
 
+/// <param name="PrivacyNotice">Its web address.</param>
+/// <param name="InstallId">The ID that logs carry; null if none was saved yet.</param>
 public record CrashReportsResponse(
     string? Level,
     string? CustomServer,
     string? Server,
     string DefaultServer,
     string Question,
-    string Details
+    string Details,
+    string PrivacyNotice,
+    string? InstallId
 );
 
 public record SetCrashReportsRequest(

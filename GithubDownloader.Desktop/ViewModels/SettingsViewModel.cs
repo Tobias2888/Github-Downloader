@@ -353,10 +353,15 @@ public class SettingsViewModel : ViewModelBase
 
     public string CrashReportsDetails => CrashReporting.ConsentDetails;
 
+    public Uri PrivacyNotice { get; } = new(CrashReporting.PrivacyNotice);
+
+    /// <summary>Needed to ask for the deletion of logs.</summary>
+    public string? InstallationId => CrashReporting.SavedInstallId is string id ? $"Installation ID (logs carry it): {id}" : null;
+
     public string CrashReportsStatus
     {
         get => _crashReportsStatus ??= CrashReporting.Describe(DiagnosticsSettings.Load());
-        private set { _crashReportsStatus = value; OnPropertyChanged(); }
+        private set { _crashReportsStatus = value; OnPropertyChanged(); OnPropertyChanged(nameof(InstallationId)); }
     }
     private string? _crashReportsStatus;
 

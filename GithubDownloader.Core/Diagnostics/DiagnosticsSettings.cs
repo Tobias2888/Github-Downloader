@@ -30,6 +30,9 @@ public sealed record DiagnosticsSettings(DiagnosticsLevel? Level, string? Custom
     /// </summary>
     public const string DefaultServer = "https://crashdesk.tobias.hofinga.at/v1/apps/NqjswMZrsEdAJS9U23aTGzgc59jv1FwC/crash";
 
+    /// <summary>False if <see cref="InstallId"/> was only made up for this run.</summary>
+    public bool IsInstallIdSaved { get; init; }
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -58,7 +61,7 @@ public sealed record DiagnosticsSettings(DiagnosticsLevel? Level, string? Custom
                         null => null
                     };
                     string? server = stored.Server is not null && TryParseServer(stored.Server, out string? parsed, out string _) ? parsed : null;
-                    return new DiagnosticsSettings(level, server, ValidInstallId(stored.Install));
+                    return new DiagnosticsSettings(level, server, ValidInstallId(stored.Install)) { IsInstallIdSaved = Guid.TryParse(stored.Install, out _) };
                 }
             }
         }

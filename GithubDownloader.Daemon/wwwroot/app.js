@@ -1039,6 +1039,9 @@
         $('crashReportsLevel').value = status.level || 'off';
         $('crashReportsServer').value = status.customServer || '';
         $('crashReportsStatus').textContent = describeCrashReports(status);
+        document.querySelectorAll('[data-privacy-notice]').forEach((link) => { link.href = status.privacyNotice; });
+        $('installationId').hidden = !status.installId;
+        $('installationId').textContent = `Installation ID (logs carry it): ${status.installId}`;
     }
 
     async function loadCrashReports() {

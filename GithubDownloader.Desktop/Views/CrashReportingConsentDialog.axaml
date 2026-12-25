@@ -8,11 +8,12 @@
     <StackPanel Margin="24" Spacing="16">
         <TextBlock Name="Question" FontSize="20" FontWeight="SemiBold" Foreground="White" TextWrapping="Wrap"/>
         <TextBlock Name="Details" TextWrapping="Wrap" Foreground="#DDD"/>
+        <HyperlinkButton Name="PrivacyNotice" Content="Privacy notice" Padding="0"/>
         <WrapPanel HorizontalAlignment="Right" ItemSpacing="10" LineSpacing="10">
             <Button Name="NothingButton" Content="Send nothing" Click="Nothing_OnClick" Padding="16,8"/>
+            <!-- No choice stands out or is the default: consent has to be a free choice. -->
+            <Button Name="CrashesButton" Content="Crash reports only" Click="Crashes_OnClick" Padding="16,8"/>
             <Button Name="LogsButton" Content="Crash reports and logs" Click="Logs_OnClick" Padding="16,8"/>
-            <Button Name="CrashesButton" Content="Crash reports only" Click="Crashes_OnClick" Padding="16,8"
-                    Classes="accent" IsDefault="True"/>
         </WrapPanel>
     </StackPanel>
 </Window>

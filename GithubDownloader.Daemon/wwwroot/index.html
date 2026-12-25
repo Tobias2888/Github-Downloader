@@ -256,6 +256,7 @@
                     <div class="settings-card">
                         <h3>Crash Reports and Logs</h3>
                         <p id="crashReportsDetails"></p>
+                        <p><a data-privacy-notice target="_blank" rel="noopener">Privacy notice</a></p>
                         <div class="form-group">
                             <label for="crashReportsLevel">Send</label>
                             <select id="crashReportsLevel">
@@ -273,6 +274,7 @@
                             <button class="btn btn-primary" id="saveCrashReportsBtn" type="button">Save</button>
                         </div>
                         <p class="hint" id="crashReportsStatus" role="status" aria-live="polite"></p>
+                        <p class="hint" id="installationId" hidden></p>
                     </div>
                     <div class="settings-card">
                         <h3>Logs</h3>
@@ -398,11 +400,13 @@
             </div>
             <div class="modal-body">
                 <p class="repo-desc" id="crashReportsModalDetails"></p>
+                <p><a data-privacy-notice target="_blank" rel="noopener">Privacy notice</a></p>
             </div>
             <div class="modal-footer">
                 <button class="btn btn-secondary" type="button" data-crash-level="off">Send nothing</button>
-                <button class="btn" type="button" data-crash-level="crashesAndLogs">Crash reports and logs</button>
-                <button class="btn btn-primary" type="button" data-crash-level="crashes">Crash reports only</button>
+                <!-- No choice stands out: consent has to be a free choice. -->
+                <button class="btn btn-secondary" type="button" data-crash-level="crashes">Crash reports only</button>
+                <button class="btn btn-secondary" type="button" data-crash-level="crashesAndLogs">Crash reports and logs</button>
             </div>
         </div>
     </div>

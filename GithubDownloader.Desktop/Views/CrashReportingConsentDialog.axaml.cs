@@ -13,6 +13,7 @@ public partial class CrashReportingConsentDialog : Window
         Title = CrashReporting.ConsentQuestion;
         Question.Text = CrashReporting.ConsentQuestion;
         Details.Text = CrashReporting.ConsentDetails;
+        PrivacyNotice.NavigateUri = new(CrashReporting.PrivacyNotice);
     }
 
     private void Nothing_OnClick(object? sender, RoutedEventArgs e) => Close(DiagnosticsLevel.Off);

@@ -59,7 +59,8 @@ public sealed class SettingsController(SharedSettingsService settings, Repositor
     {
         DiagnosticsSettings diagnostics = DiagnosticsSettings.Load();
         return new CrashReportsResponse(CrashReporting.LevelName(diagnostics.Level), diagnostics.CustomServer, diagnostics.Server,
-            DiagnosticsSettings.DefaultServer, CrashReporting.ConsentQuestion, CrashReporting.ConsentDetails);
+            DiagnosticsSettings.DefaultServer, CrashReporting.ConsentQuestion, CrashReporting.ConsentDetails,
+            CrashReporting.PrivacyNotice, CrashReporting.SavedInstallId);
     }
 
     [HttpPut("crash-reports")]

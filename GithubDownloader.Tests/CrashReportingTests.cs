@@ -64,6 +64,20 @@ public sealed class CrashReportingTests : IDisposable
     }
 
     [Fact]
+    public void TheInstallationIdIsOnlyShownOnceItStaysTheSame()
+    {
+        File.WriteAllText(_settingsFile, "{\"Enabled\": true}");
+        Assert.Null(CrashReporting.SavedInstallId);
+
+        CrashReporting.Save(DiagnosticsLevel.Off, null);
+        string? id = CrashReporting.SavedInstallId;
+        Assert.NotNull(id);
+        Assert.Equal(id, CrashReporting.SavedInstallId);
+        Assert.Equal(id, CrashReporting.Settings.InstallId);
+        Assert.Equal(DiagnosticsSettings.Load(), CrashReporting.Settings);
+    }
+
+    [Fact]
     public void BuiltInServerIsUsedWithoutCustomServer()
     {
         DiagnosticsSettings settings = new(DiagnosticsLevel.Crashes, null, "id");
@@ -185,7 +199,8 @@ public sealed class CrashReportingTests : IDisposable
         Assert.Equal(2, ArgCrashReports.Execute(["crash-reports", "maybe"], output, error));
 
         Assert.Contains("Crash reports and logs are sent to your Crashdesk server", output.ToString());
-        Assert.EndsWith($"Nothing is sent.{Environment.NewLine}", output.ToString());
+        Assert.EndsWith($"Nothing is sent.{Environment.NewLine}Installation ID (logs carry it): {CrashReporting.SavedInstallId}{Environment.NewLine}"
+            + $"Privacy notice: {CrashReporting.PrivacyNotice}{Environment.NewLine}", output.ToString());
         Assert.Null(DiagnosticsSettings.Load().CustomServer);
     }
 
