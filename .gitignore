@@ -75,7 +75,7 @@ builds/github-downloader-osx-arm64/*
 builds/github-downloader-linux-x64-appimage/usr/bin/*
 !builds/github-downloader-linux-x64-appimage/usr/bin/.gitkeep
 
-# Output folders of build-releases.sh before version 3.9
+# Output folders of build-releases.sh before version 4.0.0
 builds/github-downloader-linux-x64/
 builds/github-downloader-linux-arm64/
 builds/github-downloader-linux-*-arch/

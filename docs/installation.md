@@ -26,7 +26,7 @@ Launch the desktop app from your application menu, or run `ghd`. Both use one [b
 
 ## Switching from the older packages
 
-Version 3.9 replaces `github-downloader-cli` and `github-downloader-web`. Install one of the two new packages **once by hand, in a terminal**, as shown above; it removes the old ones. Your repositories and settings are kept. If the web service already ran as root (3.8.3), turn on server mode: it uses the same data.
+Version 4.0.0 replaces `github-downloader-cli` and `github-downloader-web`. Install one of the two new packages **once by hand, in a terminal**, as shown above; it removes the old ones. Your repositories and settings are kept.
 
 - Do not switch from the old web UI: removing `github-downloader-web` stops the installation that is running in it.
 - On Arch, do not switch from within the app if `github-downloader-cli` is installed: `pacman` has to ask whether it may remove that package.
