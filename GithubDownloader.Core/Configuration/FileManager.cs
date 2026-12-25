@@ -10,14 +10,16 @@ namespace GithubDownloader.Core.Configuration;
 public static class FileManager
 {
     private static readonly string? DataDirectoryOverride = Environment.GetEnvironmentVariable("GITHUB_DOWNLOADER_DATA_DIR");
+    // Not the folder of the user who runs sudo: root's files there would lock the user out. Clients that should use that
+    // user's data start again as the user before they get here.
     public static readonly string AppdataPath = string.IsNullOrWhiteSpace(DataDirectoryOverride)
-        ? Path.Join(DirectoryHelper.GetAppDataDirPath(), "github-downloader")
+        ? Path.Join(DirectoryHelper.GetAppDataDirPath(excludeSudo: false), "github-downloader")
         : Path.GetFullPath(DataDirectoryOverride);
     /// <summary>True if the data folder was moved with GITHUB_DOWNLOADER_DATA_DIR.</summary>
     public static readonly bool HasCustomDataPath = !string.IsNullOrWhiteSpace(DataDirectoryOverride);
     public static readonly string ReposConfigFilePath = Path.Join(AppdataPath, "repos.json");
     public static readonly string CachePath = string.IsNullOrWhiteSpace(DataDirectoryOverride)
-        ? Path.Join(DirectoryHelper.GetCacheDirPath(), "github-downloader")
+        ? Path.Join(DirectoryHelper.GetCacheDirPath(excludeSudo: false), "github-downloader")
         : Path.Join(AppdataPath, "cache");
     public static readonly string AppImagesPath = Path.Join(AppdataPath, "app-images");
 

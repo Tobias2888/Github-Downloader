@@ -36,6 +36,33 @@ public sealed class DesktopSessionTests(RepositoryDragApplication application)
     }
 
     [Fact]
+    public async Task TheWindowSaysThatTheServiceIsStartingUntilItsStateArrives()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        await using DaemonProcess daemon = new(Repository("owner/a"));
+        await daemon.StartAsync();
+        await application.Dispatch(async () =>
+        {
+            App app = (App)Application.Current!;
+            await using DaemonSession session = app.Session;
+            MainWindow window = new() { DataContext = app.MainViewModel };
+            window.Show();
+            Border banner = window.FindControl<Border>("Connecting")!;
+            Assert.False(banner.IsVisible);
+
+            session.Connect(new DaemonClient("desktop", daemon.Socket));
+            Assert.True(banner.IsVisible);
+            Assert.Empty(session.Repos);
+
+            await session.Ready.WaitAsync(DaemonProcess.Limit);
+            Assert.Null(session.Problem);
+            Assert.False(banner.IsVisible);
+            Assert.Single(session.Repos);
+            window.Hide();
+        }, CancellationToken.None);
+    }
+
+    [Fact]
     public async Task RepositoriesFollowOtherClientsWithoutReplacingTheShownObjects()
     {
         if (!OperatingSystem.IsLinux()) return;
@@ -112,6 +139,7 @@ public sealed class DesktopSessionTests(RepositoryDragApplication application)
             {
                 daemon.Process.Kill();
                 await DesktopConnection.UntilAsync(() => session.Problem is not null, "the loss is noticed");
+                Assert.False(app.MainViewModel.IsConnecting);
                 Assert.Equal(session.Problem, app.MainViewModel.ConnectionProblem);
                 repo.DownloadPath = "/lost";
                 await session.SaveChangesAsync();

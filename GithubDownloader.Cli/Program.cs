@@ -35,6 +35,8 @@ public static class Program
             return CliArgs.Success;
         }
 
+        if (!SudoRerun.Run(args)) return CliArgs.Failure;
+
         // Reading history must not initialize repositories, contact GitHub, or clear a shared cache.
         if (args[0] == "history")
         {

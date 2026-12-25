@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using GithubDownloader.Core.Installation.Launchers;
 using GithubDownloader.Core.Installation.Archives;
 using GithubDownloader.Core.Installation;
@@ -232,6 +233,9 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
         return succeeded;
     }
 
+    // Windows' ERROR_CANCELLED: the user answered "No" when the installer asked for administrator rights.
+    private static bool IsDeclinedPrompt(Exception exception) => exception is Win32Exception { NativeErrorCode: 1223 };
+
     internal async Task<bool> ApplyAssetAsync(Asset asset, Action<string> statusText,
         Action<string> progressText, bool downloadOnly, Func<Asset, Task<bool>>? installAsset,
         Func<string, IReadOnlyList<string>, Task<string?>>? selectArchiveExecutable = null,
@@ -302,7 +306,8 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
         {
             string action = extract ? "Extraction" : install ? "Installation" : "Saving downloaded file";
             _ = Logger.LogE($"{action} failed ({exception.GetType().Name})");
-            progressText($"{action} failed ({exception.GetType().Name})");
+            progressText(IsDeclinedPrompt(exception) ? "Installation failed: the administrator prompt was declined."
+                : $"{action} failed ({exception.GetType().Name})");
             history.Finish(HistoryStatus.Failed, extract ? HistoryOutcome.ExtractionFailed
                 : install ? HistoryOutcome.InstallFailed : HistoryOutcome.SaveFailed);
             return false;

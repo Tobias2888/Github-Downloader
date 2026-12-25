@@ -2,6 +2,8 @@
 
   <PropertyGroup>
     <AssemblyName>ghd-daemon</AssemblyName>
+    <!-- For Windows, where Task Manager shows it. -->
+    <ApplicationIcon>../GithubDownloader.Desktop/icon.ico</ApplicationIcon>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

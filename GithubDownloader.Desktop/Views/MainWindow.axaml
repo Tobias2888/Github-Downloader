@@ -70,6 +70,14 @@
     </Window.Styles>
     
     <DockPanel Background="#222226">
+        <!-- A virus scanner can hold up the first start of a new version for many seconds. -->
+        <Border Name="Connecting" DockPanel.Dock="Top" Background="#1E4A4D" Padding="12,6" IsVisible="{Binding IsConnecting}">
+            <StackPanel>
+                <TextBlock Text="GitHub Downloader's background service is starting. Your repositories appear as soon as it is ready. This can take longer after an update."
+                           TextWrapping="Wrap"/>
+                <ProgressBar IsIndeterminate="True" Margin="5,0,5,5"/>
+            </StackPanel>
+        </Border>
         <Border Name="ConnectionProblem" DockPanel.Dock="Top" Background="#5A3A1E" Padding="12,6"
                 IsVisible="{Binding ConnectionProblem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
             <Grid ColumnDefinitions="*,Auto">

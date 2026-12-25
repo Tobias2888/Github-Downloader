@@ -7,6 +7,8 @@
         <TargetFramework>net10.0</TargetFramework>
         <Nullable>enable</Nullable>
         <ApplicationManifest>app.manifest</ApplicationManifest>
+        <!-- For Windows: Explorer, shortcuts and the taskbar. resources/icon.png on a dark tile, visible on light backgrounds. -->
+        <ApplicationIcon>icon.ico</ApplicationIcon>
         <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     </PropertyGroup>
 

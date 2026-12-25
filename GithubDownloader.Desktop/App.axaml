@@ -3,8 +3,8 @@
              xmlns:views="clr-namespace:GithubDownloader.Desktop.Views"
              xmlns:vm="clr-namespace:GithubDownloader.Desktop.ViewModels"
              x:Class="GithubDownloader.Desktop.App"
-             RequestedThemeVariant="Default">
-             <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
+             RequestedThemeVariant="Dark">
+             <!-- Not "Default": the colors of this app are made for the dark theme only, whatever the system uses. -->
              
     <Application.Styles>
         <FluentTheme />
