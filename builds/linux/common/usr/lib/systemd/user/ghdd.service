@@ -1,0 +1,22 @@
+[Unit]
+Description=GitHub Downloader
+# Not for the accounts that login screens and services run under, and not for root, who can turn on server mode.
+ConditionUser=!@system
+# In server mode one system service does the work for the whole computer.
+ConditionPathExists=!/etc/systemd/system/multi-user.target.wants/ghdd.service
+
+[Service]
+Type=exec
+ExecStart=/opt/Github-Downloader/ghd-daemon
+Restart=on-failure
+RestartSec=5
+# The daemon ends with 75 to start again as its updated version.
+SuccessExitStatus=75
+RestartForceExitStatus=75
+# Only the daemon is told to stop: it lets a running package installation finish first, for up to 30 minutes.
+KillMode=mixed
+TimeoutStopSec=31min
+# Never add NoNewPrivileges: pkexec and sudo could no longer install packages.
+
+[Install]
+WantedBy=default.target

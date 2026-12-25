@@ -1,0 +1,22 @@
+[Unit]
+Description=GitHub Downloader server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+# Turned on with "ghd daemon mode server". Starts at boot without anyone logging in.
+# User= also sets HOME, where the daemon keeps its settings and data.
+User=root
+ExecStart=/opt/Github-Downloader/ghd-daemon --server
+Restart=on-failure
+RestartSec=5
+# The daemon ends with 75 to start again as its updated version.
+SuccessExitStatus=75
+RestartForceExitStatus=75
+# Only the daemon is told to stop: it lets a running package installation finish first, for up to 30 minutes.
+KillMode=mixed
+TimeoutStopSec=31min
+
+[Install]
+WantedBy=multi-user.target

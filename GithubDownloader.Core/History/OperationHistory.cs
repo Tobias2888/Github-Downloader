@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using GithubDownloader.Core.Models;
+using GithubDownloader.Core.Operations;
 
 namespace GithubDownloader.Core.History;
 
@@ -34,7 +35,7 @@ public sealed class HistoryStore
     {
         HistoryEntry entry = new()
         {
-            Id = Guid.NewGuid(), ParentId = parentId, BatchId = batchId, IsBatch = isBatch,
+            Id = Guid.NewGuid(), JobId = JobScope.Id ?? "", ParentId = parentId, BatchId = batchId, IsBatch = isBatch,
             RepositoryKey = repo is null || localFileName is not null ? "" : RepositoryKey(repo),
             RepositoryName = repo is null || localFileName is not null ? "" : SafeName(repo.Name),
             LocalFileName = localFileName is null ? "" : SafeFileName(localFileName),
@@ -116,6 +117,25 @@ public sealed class HistoryStore
             return true;
         });
     }
+
+    /// <summary>Corrects a job's entries whose real result became known after the program was stopped.</summary>
+    internal void ResolveInterrupted(string jobId, bool succeeded) => Locked(entries =>
+    {
+        int changed = 0;
+        for (int index = 0; index < entries.Count; index++)
+        {
+            HistoryEntry entry = entries[index].Entry;
+            if (entry.JobId != jobId || entry.Status != HistoryStatus.Interrupted) continue;
+            entries[index] = entries[index] with { Entry = entry with
+            {
+                Status = succeeded ? HistoryStatus.Succeeded : HistoryStatus.Failed,
+                Outcome = entry.IsBatch ? HistoryOutcome.BatchCompleted : succeeded ? HistoryOutcome.Installed : HistoryOutcome.InstallFailed
+            }};
+            changed++;
+        }
+        if (changed > 0) Save(entries);
+        return changed;
+    });
 
     private T Locked<T>(Func<List<StoredEntry>, T> operation)
     {

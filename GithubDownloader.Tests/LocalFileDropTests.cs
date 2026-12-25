@@ -13,6 +13,8 @@ using GithubDownloader.Desktop.Services;
 using GithubDownloader.Core;
 using GithubDownloader.Core.Models;
 using Avalonia.VisualTree;
+using Avalonia.Threading;
+using GithubDownloader.Core.Contracts;
 using Xunit;
 
 namespace GithubDownloader.Tests;
@@ -73,7 +75,7 @@ public sealed class LocalFileDropTests
     }
 
     [Fact]
-    public async Task FileDragsOverTextInputsShowFeedbackAndRejectUnsupportedFilesAndBusyOperations()
+    public async Task FileDragsOverTextInputsShowFeedbackAndRejectUnsupportedFiles()
     {
         await _application.Dispatch(async () =>
         {
@@ -100,21 +102,6 @@ public sealed class LocalFileDropTests
                 Assert.False(RaiseDrag(target, DragDrop.DragOverEvent, text).Handled);
                 using DataTransfer remote = Files("https://example.com/app.zip");
                 Assert.False(HomeView.TryGetLocalInstallPaths(remote, out _));
-
-                App app = (App)Application.Current!;
-                TaskCompletionSource<bool> operation = new();
-                Task<bool> running = app.DownloadStatusViewModel.RunAsync(() => operation.Task);
-                try
-                {
-                    Assert.Equal(DragDropEffects.None, RaiseDrag(target, DragDrop.DragOverEvent, files).DragEffects);
-                    Assert.Equal(DragDropEffects.None, RaiseDrag(target, DragDrop.DropEvent, files).DragEffects);
-                    Assert.False(overlay.IsVisible);
-                }
-                finally
-                {
-                    operation.SetResult(true);
-                    await running;
-                }
             }
             finally { window.Close(); }
         }, CancellationToken.None);
@@ -129,10 +116,10 @@ public sealed class LocalFileDropTests
     [InlineData(true, "local-apps")]
     public async Task LinuxArchivesUseManagedFoldersAndOtherPlatformsCanCancelFolderSelection(bool cancel, string entryPoint)
     {
-        string root = Path.Combine(Path.GetTempPath(), "ghd-drop-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
+        await using DaemonProcess daemon = new();
+        string root = daemon.Root;
         LocalAppStore previous = LocalApps.Store;
-        LocalApps.Store = new(Path.Combine(root, "local-apps.json"));
+        LocalApps.Store = new(Path.Combine(daemon.Data, "local-apps.json"));
         bool folderCancelled = cancel && !OperatingSystem.IsLinux();
         try
         {
@@ -143,8 +130,17 @@ public sealed class LocalFileDropTests
                 using StreamWriter writer = new(archive.CreateEntry("application.txt").Open());
                 writer.Write(Path.GetFileName(source));
             }
+            await daemon.StartAsync();
             await _application.Dispatch(async () =>
             {
+                await using DaemonSession session = await daemon.ConnectDesktopAsync();
+                List<string> questions = [];
+                ((App)Application.Current!).SelectExecutable = (folder, _) =>
+                {
+                    // Cancelling keeps the extracted files of an archive without a program.
+                    questions.Add(folder);
+                    return Task.FromResult<string?>(null);
+                };
                 HomeView home = new();
                 Window window = new() { Content = home, Width = 1120, Height = 750 };
                 IStorageProvider provider = DispatchProxy.Create<IStorageProvider, StorageProxy>();
@@ -157,8 +153,6 @@ public sealed class LocalFileDropTests
                     if (method.Name == nameof(IStorageProvider.OpenFilePickerAsync))
                     {
                         FilePickerOpenOptions picker = Assert.IsType<FilePickerOpenOptions>(args![0]);
-                        // Data-only archives prompt for an executable; cancellation keeps the extraction.
-                        if (!picker.AllowMultiple) return Task.FromResult<IReadOnlyList<IStorageFile>>([]);
                         Assert.NotEqual("drop", entryPoint);
                         Assert.True(picker.AllowMultiple);
                         Assert.Contains("*.zip", Assert.Single(picker.FileTypeFilter!).Patterns!);
@@ -190,11 +184,11 @@ public sealed class LocalFileDropTests
                         browse.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     }
                     // The routed event starts an asynchronous installation; wait for its persisted results.
-                    using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));
                     if (!folderCancelled)
                     {
-                        while (LocalApps.Store.Read().Count < 2 || ((App)Application.Current!).DownloadStatusViewModel.IsUpdating)
-                            await Task.Delay(10, timeout.Token);
+                        await DesktopConnection.UntilAsync(() => session.LocalApps.Count == 2
+                            && session.Jobs.Count(job => job.State == JobStates.Succeeded) == 2, "both archives installed");
+                        Assert.Equal(2, questions.Count);
                         Assert.Equal(1, home.FindControl<TabStrip>("AppTabs")!.SelectedIndex);
                         Assert.Equal(2, home.FindControl<LocalAppsView>("LocalAppsPanel")!.FindControl<ItemsControl>("AppsList")!.ItemCount);
                     }
@@ -218,7 +212,6 @@ public sealed class LocalFileDropTests
         finally
         {
             LocalApps.Store = previous;
-            Directory.Delete(root, true);
         }
     }
 
@@ -227,10 +220,10 @@ public sealed class LocalFileDropTests
     [InlineData(true)]
     public async Task AddVersionButtonUpdatesTheSelectedArchiveAndCancellationKeepsItUnchanged(bool cancel)
     {
-        string root = Path.Combine(Path.GetTempPath(), "ghd-new-version-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
+        await using DaemonProcess daemon = new();
+        string root = daemon.Root;
         LocalAppStore previous = LocalApps.Store;
-        LocalApps.Store = new(Path.Combine(root, "local-apps.json"));
+        LocalApps.Store = new(Path.Combine(daemon.Data, "local-apps.json"));
         try
         {
             string first = Path.Combine(root, "example-1.zip");
@@ -244,8 +237,11 @@ public sealed class LocalFileDropTests
             string destination = Path.Combine(root, "application");
             Assert.True(await LocalFileInstaller.InstallAsync(first, _ => { }, _ => { }, destination, null, Path.Combine(root, "cache"), 2));
             LocalApp original = Assert.Single(LocalApps.Store.Read());
+            await daemon.StartAsync();
             await _application.Dispatch(async () =>
             {
+                await using DaemonSession session = await daemon.ConnectDesktopAsync();
+                ((App)Application.Current!).SelectExecutable = (_, _) => Task.FromResult<string?>(null);
                 LocalAppsView panel = new();
                 Window window = new() { Content = panel, Width = 1400, Height = 700 };
                 IStorageProvider provider = DispatchProxy.Create<IStorageProvider, StorageProxy>();
@@ -258,7 +254,7 @@ public sealed class LocalFileDropTests
                     Assert.Equal(nameof(IStorageProvider.OpenFilePickerAsync), method.Name);
                     FilePickerOpenOptions options = Assert.IsType<FilePickerOpenOptions>(args![0]);
                     Assert.False(options.AllowMultiple);
-                    if (!options.Title!.StartsWith("Add a version")) return Task.FromResult<IReadOnlyList<IStorageFile>>([]);
+                    Assert.StartsWith("Add a version", options.Title);
                     archivePicks++;
                     Assert.Contains("*.zip", Assert.Single(options.FileTypeFilter!).Patterns!);
                     return Task.FromResult<IReadOnlyList<IStorageFile>>(cancel ? [] : [StorageItem<IStorageFile>(new Uri(second))]);
@@ -272,9 +268,9 @@ public sealed class LocalFileDropTests
                     Button add = Assert.Single(panel.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "Add version…"));
                     Assert.True(add.IsEffectivelyVisible);
                     add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));
-                    while (((App)Application.Current!).DownloadStatusViewModel.IsUpdating)
-                        await Task.Delay(10, timeout.Token);
+                    if (!cancel)
+                        await DesktopConnection.UntilAsync(() => session.Jobs.Any(job => job.State == JobStates.Succeeded), "the version installed");
+                    else await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
                     Assert.Equal(1, archivePicks);
                     LocalApp updated = Assert.Single(LocalApps.Store.Read());
                     Assert.Equal(original.Id, updated.Id);
@@ -289,7 +285,6 @@ public sealed class LocalFileDropTests
         finally
         {
             LocalApps.Store = previous;
-            Directory.Delete(root, true);
         }
     }
 

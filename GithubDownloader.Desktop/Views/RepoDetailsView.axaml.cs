@@ -1,7 +1,6 @@
-using GithubDownloader.Core.LocalApplications;
 using GithubDownloader.Core.Installation.Archives;
 using GithubDownloader.Core.Installation;
-using GithubDownloader.Core.Configuration;
+using GithubDownloader.Core.Contracts;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -36,18 +35,13 @@ public partial class RepoDetailsView : UserControl
     private bool _refreshingVersion;
     private readonly MainViewModel _mainViewModel;
     private readonly RepoDetailsViewModel _repoDetailsViewModel;
-    private readonly DownloadStatusViewModel _downloadStatusViewModel;
     private Repo? _observedRepo;
-    // Saving on every keystroke rewrites repos.json constantly; save once typing pauses.
-    private readonly DispatcherTimer _renameSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
 
     public RepoDetailsView()
     {
         InitializeComponent();
-        _renameSaveTimer.Tick += (_, _) => SavePendingRename();
         _mainViewModel = ((App)Application.Current!).MainViewModel;
         _repoDetailsViewModel = ((App)Application.Current!).RepoDetailsViewModel;
-        _downloadStatusViewModel = ((App)Application.Current!).DownloadStatusViewModel;
         DataContext = _repoDetailsViewModel;
     }
 
@@ -145,15 +139,12 @@ public partial class RepoDetailsView : UserControl
         TbxRenameFile.Text = repo.NewFileName;
     }
 
-    /// <summary>
-    /// Changing the channel or version clears the offered release, and the check that refills it is skipped while
-    /// another operation runs; refuse the change then instead of leaving the repository without release info.
-    /// </summary>
+    /// <summary>Changing the channel or version clears the offered release, which a running update still needs.</summary>
     private bool CanChangeRelease()
     {
-        if (!_downloadStatusViewModel.IsUpdating) return true;
-        _ = Logger.LogI("Release selection change refused while an operation is running");
-        _downloadStatusViewModel.Show();
+        App application = (App)Application.Current!;
+        if (_repoDetailsViewModel.Repo is not Repo repo || !application.Session.IsInUse(repo)) return true;
+        application.ShowProblem($"Wait until the running operation of {repo.Name} is finished, then change the version.");
         return false;
     }
 
@@ -168,16 +159,8 @@ public partial class RepoDetailsView : UserControl
         });
     }
 
-    private void SavePendingRename()
-    {
-        if (!_renameSaveTimer.IsEnabled) return;
-        _renameSaveTimer.Stop();
-        FileManager.SaveRepos();
-    }
-
     private void Control_OnUnloaded(object? sender, RoutedEventArgs e)
     {
-        SavePendingRename();
         if (_observedRepo is not null) _observedRepo.PropertyChanged -= Repo_OnPropertyChanged;
         _observedRepo = null;
     }
@@ -187,6 +170,13 @@ public partial class RepoDetailsView : UserControl
         if (_repoDetailsViewModel.Repo is not Repo repo) return;
         if (e.PropertyName is nameof(Repo.SelectedAssetName) or nameof(Repo.SaveFileAnyway))
             UpdateDownloadSettingsVisibility();
+        if (e.PropertyName is nameof(Repo.Tags) or nameof(Repo.TargetTag) or nameof(Repo.IncludePrereleases)) ShowRelease(repo);
+        if (e.PropertyName == nameof(Repo.NewFileName) && TbxRenameFile.Text != repo.NewFileName)
+        {
+            // Changed in another interface.
+            TglRenameFile.IsChecked = TbxRenameFile.IsVisible = repo.NewFileName != "";
+            TbxRenameFile.Text = repo.NewFileName;
+        }
         if (e.PropertyName == nameof(Repo.LatestChangelog))
             PopulateChangelog(repo.LatestChangelog);
     }
@@ -209,39 +199,34 @@ public partial class RepoDetailsView : UserControl
     private void ResetAssetRule_OnClick(object? sender, RoutedEventArgs e)
     {
         if (_repoDetailsViewModel.Repo is not Repo repo) return;
-        repo.AssetRule = _mainViewModel.AppSettings.DefaultAssetRule;
-        FileManager.SaveRepos();
+        repo.AssetRule = _mainViewModel.AppSettings.Shared.DefaultAssetRule;
     }
 
     private async void Arguments_OnClick(object? sender, RoutedEventArgs e)
     {
         if (_repoDetailsViewModel.Repo is not Repo repo || TopLevel.GetTopLevel(this) is not Window owner) return;
         App application = (App)Application.Current!;
-        if (application.DownloadStatusViewModel.IsUpdating) { application.DownloadStatusViewModel.Show(); return; }
-        DesktopEntryArgumentsDialog dialog = new(repo.DesktopEntryArguments, async arguments =>
-        {
-            if (application.DownloadStatusViewModel.IsUpdating) throw new InvalidOperationException("Wait for the current operation to finish.");
-            await new LocalAppManager().SetDesktopEntryArgumentsAsync(repo, arguments, _ => { });
-            FileManager.SaveRepos();
-        });
+        DesktopEntryArgumentsDialog dialog = new(repo.DesktopEntryArguments, arguments =>
+            application.Session.Client.UpdateRepositoryAsync(repo.Url, new UpdateRepoRequest(DesktopEntryArguments: arguments)));
         await dialog.ShowDialog(owner);
     }
 
     private async Task RefreshReleaseAsync()
     {
         if (_repoDetailsViewModel.Repo is not Repo repo) return;
-        await _downloadStatusViewModel.RunAsync(() =>
-            UpdateManager.SearchForUpdates(repo, _downloadStatusViewModel.LogStatus), showNotification: false);
+        await ((App)Application.Current!).RunJobAsync(new StartJobRequest(JobKinds.Search, [repo.Url]), showNotification: false);
+    }
+
+    private void ShowRelease(Repo repo)
+    {
         _refreshingVersion = true;
         try
         {
+            CobReleaseChannel.SelectedIndex = repo.IncludePrereleases ? 1 : 0;
             CobVersion.ItemsSource = repo.Tags;
             CobVersion.SelectedItem = repo.TargetTag;
         }
         finally { _refreshingVersion = false; }
-        ((App)Application.Current!).UpdateIcon();
-        FileManager.SaveRepos();
-        await ((App)Application.Current!).Notifications.NotifyUpdatesAvailableAsync(UpdateManager.Repos);
     }
 
     private void PopulateChangelog(string? text)
@@ -324,7 +309,6 @@ public partial class RepoDetailsView : UserControl
         }
         string path = folders[0].Path.LocalPath;
         _repoDetailsViewModel.Repo.DownloadPath = path;
-        FileManager.SaveRepos();
     }
 
     private void TbxGithubLink_OnPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -346,7 +330,6 @@ public partial class RepoDetailsView : UserControl
     {
         if (_repoDetailsViewModel.Repo is not Repo repo) return;
         await ((App)Application.Current!).UpdateRepoAsync(repo, reinstall, true);
-        FileManager.SaveRepos();
     }
 
     private async void BtnUninstall_OnClick(object? sender, RoutedEventArgs e)
@@ -361,21 +344,13 @@ public partial class RepoDetailsView : UserControl
         _ = Logger.LogI("Repository file-renaming option changed");
         bool rename = TglRenameFile.IsChecked == true;
         TbxRenameFile.IsVisible = rename;
-        if (!rename)
-        {
-            _renameSaveTimer.Stop();
-            repo.NewFileName = "";
-            FileManager.SaveRepos();
-        }
+        if (!rename) repo.NewFileName = "";
     }
 
     private void TbxRenameFile_OnTextChanged(object? sender, TextChangedEventArgs e)
     {
         if (_repoDetailsViewModel.Repo is not Repo repo) return;
         string newFileName = TbxRenameFile.Text ?? "";
-        if (repo.NewFileName == newFileName) return;
         repo.NewFileName = newFileName;
-        _renameSaveTimer.Stop();
-        _renameSaveTimer.Start();
     }
 }

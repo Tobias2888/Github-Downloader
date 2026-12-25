@@ -1,0 +1,4 @@
+
+# Versions up to 3.8.2 of github-downloader-web shipped a global user service; drop its leftover enablement.
+rm -f /etc/systemd/user/default.target.wants/github-downloader-web.service
+after_install

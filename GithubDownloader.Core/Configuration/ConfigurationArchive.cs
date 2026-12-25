@@ -4,6 +4,7 @@ using System.Formats.Tar;
 using System.IO.Compression;
 using System.Text.Json;
 using GithubDownloader.Core.Models;
+using GithubDownloader.Core.Operations;
 
 namespace GithubDownloader.Core.Configuration;
 
@@ -11,7 +12,7 @@ public enum InstallerExportMode { None, Newest, All }
 
 public static class ConfigurationArchive
 {
-    private static readonly string[] ConfigNames = ["repos.json", "appsettings.json", "local-apps.json"];
+    private static readonly string[] ConfigNames = ["repos.json", "appsettings.json", SharedSettings.FileName, "local-apps.json"];
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     public static void Export(string destination, InstallerExportMode mode, string dataDirectory)
@@ -84,6 +85,7 @@ public static class ConfigurationArchive
 
     public static void Import(string source, string dataDirectory, Action<string>? validateSettings = null)
     {
+        RunningOperations.ThrowIfAny();
         string staging = Path.Combine(Path.GetTempPath(), "ghd-import-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
         try
@@ -124,8 +126,9 @@ public static class ConfigurationArchive
                     }
                 }
             }
-            if (!names.Contains("repos.json") || !names.Contains("appsettings.json"))
-                throw new InvalidDataException("The archive must contain repos.json and appsettings.json.");
+            // A computer without the desktop app has no appsettings.json.
+            if (!names.Contains("repos.json") || !names.Contains("appsettings.json") && !names.Contains(SharedSettings.FileName))
+                throw new InvalidDataException("The archive must contain repos.json and settings.json or appsettings.json.");
             List<Repo>? repos = JsonSerializer.Deserialize<List<Repo>>(File.ReadAllText(Path.Combine(staging, "repos.json")));
             if (repos is null || repos.Any(repo => repo is null)) throw new InvalidDataException("Invalid repository configuration.");
             if (repos.Any(repo => repo.ArchiveInstallation is not null))
@@ -137,10 +140,14 @@ public static class ConfigurationArchive
                 }
                 File.WriteAllText(Path.Combine(staging, "repos.json"), JsonSerializer.Serialize(repos, JsonOptions));
             }
-            string settings = File.ReadAllText(Path.Combine(staging, "appsettings.json"));
+            string settings = names.Contains("appsettings.json") ? File.ReadAllText(Path.Combine(staging, "appsettings.json")) : "{}";
             using (JsonDocument document = JsonDocument.Parse(settings))
                 if (document.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid application settings.");
             validateSettings?.Invoke(settings);
+            // Exports made before the settings were split hold the shared ones in appsettings.json.
+            string sharedPath = Path.Combine(staging, SharedSettings.FileName);
+            SharedSettings shared = SharedSettings.Parse(names.Contains(SharedSettings.FileName) ? File.ReadAllText(sharedPath) : settings);
+            if (names.Add(SharedSettings.FileName)) File.WriteAllText(sharedPath, shared.ToJson());
             if (names.Contains("local-apps.json"))
             {
                 IReadOnlyList<LocalApp> apps = new LocalAppStore(Path.Combine(staging, "local-apps.json")).Read();

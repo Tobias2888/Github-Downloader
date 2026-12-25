@@ -25,7 +25,6 @@ public sealed class KdeOperationNotification
     private KdeOperationNotification(string title, Func<Task<INotificationJob>> connect)
     {
         _title = title;
-        UpdateManager.RepositoryStarted += OnRepositoryStarted;
         _worker = Task.Run(async () =>
         {
             try
@@ -48,14 +47,11 @@ public sealed class KdeOperationNotification
                 _ = Logger.LogD($"KDE progress unavailable ({exception.GetType().Name})");
                 return _completionReported;
             }
-            finally
-            {
-                UpdateManager.RepositoryStarted -= OnRepositoryStarted;
-            }
         });
     }
 
-    private void OnRepositoryStarted(string name)
+    /// <summary>Adds the repository that is being worked on to the title.</summary>
+    public void SetRepository(string? name)
     {
         if (!string.IsNullOrWhiteSpace(name)) _repository = name;
     }
@@ -114,36 +110,6 @@ public sealed class KdeOperationNotification
         {
             _ = Logger.LogD("KDE progress cleanup continues in the background");
             return _nativeJobCreated || _completionReported;
-        }
-    }
-
-    public static async Task<bool> RunAsync(string title,
-        Func<Action<string>, Action<OperationProgress>, CancellationToken, Task<bool>> operation,
-        Action<string> output, bool cancellable = true)
-    {
-        using CancellationTokenSource cancellation = new CancellationTokenSource();
-        KdeOperationNotification? notification = Start(title, cancellable ? cancellation.Cancel : null);
-        bool success = false;
-        bool cancelled = false;
-        string? failure = null;
-        void Status(string message) { output(message); notification?.ReportStatus(message); }
-        void Progress(OperationProgress progress) { output(progress.DisplayText); notification?.ReportProgress(progress); }
-        try
-        {
-            success = await operation(Status, Progress, cancellation.Token);
-            cancellation.Token.ThrowIfCancellationRequested();
-            return success;
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-        {
-            cancelled = true;
-            output("Downloads cancelled.");
-            return false;
-        }
-        catch (Exception exception) { failure = exception.Message; throw; }
-        finally
-        {
-            if (notification is not null) await notification.FinishAsync(success, cancelled, failure);
         }
     }
 

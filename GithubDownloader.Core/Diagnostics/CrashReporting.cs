@@ -7,7 +7,7 @@ using LoggerLib;
 namespace GithubDownloader.Core.Diagnostics;
 
 /// <summary>
-/// Sends anonymous crash reports, and if the user chose so the app's log, to Crashdesk. Nothing is sent before
+/// Sends crash reports, and if the user chose so the app's log, to Crashdesk. Nothing is sent before
 /// the user has chosen. The choice is stored per machine and shared by the desktop app, CLI and web UI.
 /// </summary>
 public static class CrashReporting
@@ -16,8 +16,11 @@ public static class CrashReporting
     public const string ConsentDetails =
         "GitHub Downloader can send a report when it crashes or hits an unexpected error, so the problem can be fixed. " +
         "Crash reports contain the error, where in the program it happened, the app version and your operating system. " +
-        "If you also send logs, they show what the app did, such as repository names, file names and download folders. " +
-        "Neither contains your user name, computer name or access token, and your home folder is replaced with ~. " +
+        "The error text can contain file paths and names. " +
+        "If you also send logs, they show what the app did and contain personal data: repository, file and folder names, " +
+        "package manager output, user names, and the user names and IP addresses of everyone who logs in to the web UI. " +
+        "They carry a random ID of this installation, and the current log is sent from its start, including what was logged before you agreed. " +
+        "The home folder of the account the app runs as is shown as ~. The app does not log passwords or your access token. " +
         "Everything goes to the Crashdesk server of GitHub Downloader, or to your own Crashdesk server if you set one. " +
         "You can change this at any time in the settings.";
 
@@ -112,6 +115,28 @@ public static class CrashReporting
         _ = Logger.LogI($"Crash reporting set to {level}{(server is null ? "" : " with a custom server")}");
         Apply();
     }
+
+    /// <summary>Applies a choice that another program of this user saved.</summary>
+    public static void Reload()
+    {
+        DiagnosticsSettings settings = DiagnosticsSettings.Load();
+        lock (Gate)
+        {
+            if (_settings == settings) return;
+            _settings = settings;
+        }
+        _ = Logger.LogI("Crash reporting was changed by another program");
+        Apply();
+    }
+
+    /// <summary>The level's name in the daemon's API, or null if the user has not chosen.</summary>
+    public static string? LevelName(DiagnosticsLevel? level) => level switch
+    {
+        DiagnosticsLevel.Off => "off",
+        DiagnosticsLevel.Crashes => "crashes",
+        DiagnosticsLevel.CrashesAndLogs => "crashesAndLogs",
+        _ => null
+    };
 
     /// <summary>Saves only the level, keeping the server.</summary>
     public static void SetLevel(DiagnosticsLevel level) => Save(level, DiagnosticsSettings.Load().CustomServer);
@@ -338,7 +363,7 @@ public static class CrashReporting
         }
     }
 
-    /// <summary>Replaces the user's home folder, which usually contains the user name, with "~".</summary>
+    /// <summary>Replaces the home folder of the account the program runs as with "~". Other user names stay, as the consent text says.</summary>
     internal static string? Scrub(string? text)
     {
         if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(HomeDirectory)) return text;

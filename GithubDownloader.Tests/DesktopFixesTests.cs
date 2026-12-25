@@ -37,17 +37,6 @@ public sealed class DesktopFixesTests : IDisposable
     }
 
     [Theory]
-    [InlineData("owner/app")]
-    [InlineData("OWNER/App")]
-    public void TrackedRepositoryIsDetectedCaseInsensitively(string name)
-    {
-        Repo[] tracked = [new() { Url = "", Name = "owner/app" }];
-
-        Assert.True(HomeView.IsAlreadyTracked(tracked, name));
-        Assert.False(HomeView.IsAlreadyTracked(tracked, "owner/other"));
-    }
-
-    [Theory]
     [InlineData(0)]
     [InlineData(-3)]
     public void InvalidUpdateIntervalFallsBackToDefault(int interval)
@@ -56,7 +45,7 @@ public sealed class DesktopFixesTests : IDisposable
 
         AppSettings settings = AppSettings.Load(writeLogs: false);
 
-        Assert.Equal(AppSettings.DefaultCheckForUpdatesInterval, settings.CheckForUpdatesInterval);
+        Assert.Equal(SharedSettings.DefaultCheckForUpdatesInterval, settings.Shared.CheckForUpdatesInterval);
     }
 
     [Fact]
@@ -64,11 +53,13 @@ public sealed class DesktopFixesTests : IDisposable
     {
         File.WriteAllText(_settingsPath, "{\"CheckForUpdatesInterval\":17}");
 
-        Assert.Equal(17, AppSettings.Load(writeLogs: false).CheckForUpdatesInterval);
+        Assert.Equal(17, AppSettings.Load(writeLogs: false).Shared.CheckForUpdatesInterval);
     }
 
     public void Dispose()
     {
+        // Loading moved the shared settings to their own file.
+        File.Delete(SharedSettings.FilePath);
         if (_previousSettings is not null) File.WriteAllText(_settingsPath, _previousSettings);
         else if (File.Exists(_settingsPath)) File.Delete(_settingsPath);
     }

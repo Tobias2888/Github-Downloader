@@ -209,6 +209,35 @@ public sealed class CrashReportingTests : IDisposable
     }
 
     [Fact]
+    public void LogShippingContinuesInTheNextFileWithoutLosingLines()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "ghd-shipper-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string first = Path.Combine(folder, "2026-12-21.log");
+            string second = Path.Combine(folder, "2026-12-22.log");
+            File.WriteAllText(first, "Machine: my-computer\n[23:59:50] [Info] --- one\n");
+            using LogShipper shipper = LogShipper.ForTests(new DateOnly(2026, 12, 21), first);
+            shipper.Collect(first);
+            File.AppendAllText(first, "[23:59:58] [Info] --- two\n");
+            File.WriteAllText(second, "Machine: my-computer\n[00:00:01] [Info] --- three\n");
+            shipper.Collect(second);
+
+            Assert.Equal(["one", "two", "three"], shipper.WaitingEntries.Select(entry => entry.Message));
+            DateTimeOffset[] times = shipper.WaitingEntries.Select(entry => DateTimeOffset.Parse(entry.Time)).ToArray();
+            Assert.Equal(TimeSpan.FromSeconds(3), times[2] - times[1]);
+
+            // The finished file may already be deleted by the log retention.
+            File.Delete(second);
+            File.WriteAllText(first, "[00:00:09] [Info] --- four\n");
+            shipper.Collect(first);
+            Assert.Equal("four", shipper.WaitingEntries[^1].Message);
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    [Fact]
     public void LogFileIsSentWithoutComputerNameAndHomeFolder()
     {
         string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

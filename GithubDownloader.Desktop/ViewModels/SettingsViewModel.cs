@@ -4,12 +4,14 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
-using System.Text.Json;
+using System.ComponentModel;
 using GithubDownloader.Desktop.Views;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
+using GithubDownloader.Core.Contracts;
 using GithubDownloader.Desktop.Models;
+using GithubDownloader.Desktop.Services;
 using GithubDownloader.Desktop.ViewModels;
 using GithubDownloader.Core;
 using GithubDownloader.Core.Diagnostics;
@@ -19,19 +21,66 @@ namespace GithubDownloader.Desktop.ViewModels;
 
 public class SettingsViewModel : ViewModelBase
 {
-    private readonly MainViewModel _mainViewModel;
-    private AppSettings _settings;
+    private readonly App _app = (App)Application.Current!;
     private int _localInstallerRetentionMode;
     private int _localInstallerVersionsToKeep;
     private string _localInstallerRetentionStatus = "";
     private bool _showLocalInstallerRetentionConfirmation;
+    private bool _showNetworkAccessConfirmation;
+    private int? _webPort;
+    private bool? _requestedWebEnabled;
 
-    public SettingsViewModel()
+    // An import replaces the whole object.
+    private AppSettings Settings => _app.MainViewModel.AppSettings;
+    private DaemonSession Session => _app.Session;
+
+    public SettingsViewModel() => ReadLocalInstallerRetention();
+
+    /// <summary>Shows changes made elsewhere while the page is open.</summary>
+    public void Attach()
     {
-        _mainViewModel = ((App)Application.Current!).MainViewModel;
-        _settings = _mainViewModel.AppSettings;
-        _localInstallerRetentionMode = _settings.LocalInstallerVersionsToKeep.HasValue ? 0 : 1;
-        _localInstallerVersionsToKeep = _settings.LocalInstallerVersionsToKeep ?? LocalInstallerRetention.DefaultVersionsToKeep;
+        Session.SettingsChanged += OnSettingsChanged;
+        Session.StatusChanged += OnStatusChanged;
+        _app.MainViewModel.PropertyChanged += OnMainViewModelChanged;
+        OnPropertyChanged(string.Empty);
+    }
+
+    public void Detach()
+    {
+        Session.SettingsChanged -= OnSettingsChanged;
+        Session.StatusChanged -= OnStatusChanged;
+        _app.MainViewModel.PropertyChanged -= OnMainViewModelChanged;
+    }
+
+    private void OnMainViewModelChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(MainViewModel.AppSettings)) OnSettingsChanged();
+    }
+
+    private int? _shownRetention;
+
+    private void OnSettingsChanged()
+    {
+        // A draft that was not saved yet stays, unless the saved limit itself changed.
+        if (Settings.Shared.LocalInstallerVersionsToKeep != _shownRetention)
+        {
+            ReadLocalInstallerRetention();
+            ShowLocalInstallerRetentionConfirmation = false;
+        }
+        OnPropertyChanged(string.Empty);
+    }
+
+    private void OnStatusChanged()
+    {
+        _crashReportsStatus = null;
+        OnPropertyChanged(string.Empty);
+    }
+
+    private void ReadLocalInstallerRetention()
+    {
+        _shownRetention = Settings.Shared.LocalInstallerVersionsToKeep;
+        _localInstallerRetentionMode = _shownRetention.HasValue ? 0 : 1;
+        _localInstallerVersionsToKeep = _shownRetention ?? LocalInstallerRetention.DefaultVersionsToKeep;
     }
 
     public int LocalInstallerRetentionMode
@@ -72,7 +121,7 @@ public class SettingsViewModel : ViewModelBase
     }
 
     public bool IsReducingLocalInstallerRetention => LimitLocalInstallerVersions
-        && (!_settings.LocalInstallerVersionsToKeep.HasValue || LocalInstallerVersionsToKeep < _settings.LocalInstallerVersionsToKeep.Value);
+        && (!Settings.Shared.LocalInstallerVersionsToKeep.HasValue || LocalInstallerVersionsToKeep < Settings.Shared.LocalInstallerVersionsToKeep.Value);
 
     public bool ShowLocalInstallerRetentionConfirmation
     {
@@ -84,18 +133,13 @@ public class SettingsViewModel : ViewModelBase
 
     public void ConfirmLocalInstallerRetention()
     {
-        if (ShowLocalInstallerRetentionConfirmation) SaveLocalInstallerRetention(confirmed: true);
+        if (ShowLocalInstallerRetentionConfirmation) _ = SaveLocalInstallerRetentionAsync(confirmed: true);
     }
 
-    public void SaveLocalInstallerRetention() => SaveLocalInstallerRetention(confirmed: false);
+    public void SaveLocalInstallerRetention() => _ = SaveLocalInstallerRetentionAsync(confirmed: false);
 
-    private void SaveLocalInstallerRetention(bool confirmed)
+    private async Task SaveLocalInstallerRetentionAsync(bool confirmed)
     {
-        if (((App)Application.Current!).DownloadStatusViewModel.IsUpdating)
-        {
-            LocalInstallerRetentionStatus = "Wait for the current operation to finish, then save the limit.";
-            return;
-        }
         if (IsReducingLocalInstallerRetention && !confirmed)
         {
             ShowLocalInstallerRetentionConfirmation = true;
@@ -104,30 +148,110 @@ public class SettingsViewModel : ViewModelBase
         ShowLocalInstallerRetentionConfirmation = false;
         try
         {
-            _settings.LocalInstallerVersionsToKeep = LimitLocalInstallerVersions ? LocalInstallerVersionsToKeep : null;
-            _settings.Save();
+            // The daemon also deletes the saved installers beyond the limit.
+            await Session.UpdateSettingsAsync(new UpdateSharedSettingsRequest(LocalInstallerVersionsToKeep: LimitLocalInstallerVersions ? LocalInstallerVersionsToKeep : -1));
+            _shownRetention = Settings.Shared.LocalInstallerVersionsToKeep;
             OnPropertyChanged(nameof(IsReducingLocalInstallerRetention));
-            LocalApps.Store.ApplyInstallerRetention(_settings.LocalInstallerVersionsToKeep);
             LocalInstallerRetentionStatus = "Saved. The limit applies to existing and future installers.";
-            _ = Logger.LogI("Setting changed: LocalInstallerVersionsToKeep");
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (DaemonSession.IsExpected(exception))
         {
-            LocalInstallerRetentionStatus = "Could not apply the limit to all saved installers. Check file access and try again.";
-            _ = Logger.LogE($"Local installer retention failed ({exception.GetType().Name})");
+            LocalInstallerRetentionStatus = $"The limit was not applied: {exception.Message}";
         }
     }
 
-    public string LogsFolder => Logger.LogDir ?? Path.Combine(FileManager.AppdataPath, "logs");
+    // Web access
+
+    private WebAccessResponse? Web => Session.Status?.Web;
+
+    /// <summary>Only the Linux packages can offer the web UI.</summary>
+    public bool IsWebAvailable => Web?.Available == true;
+
+    public bool WebEnabled
+    {
+        get => _requestedWebEnabled ?? Web?.Enabled == true;
+        set
+        {
+            if (value == WebEnabled) return;
+            // Shown until the daemon answers. If it refuses, the switch only moves back because this value changes back.
+            _requestedWebEnabled = value;
+            OnPropertyChanged();
+            _ = ChangeWebAccessAsync(new UpdateWebAccessRequest(Enabled: value));
+        }
+    }
+
+    /// <summary>The port as typed; applied with <see cref="SaveWebPort"/>.</summary>
+    public int WebPort
+    {
+        get => _webPort ?? Web?.Port ?? 2008;
+        set { _webPort = value; OnPropertyChanged(); }
+    }
+
+    public void SaveWebPort() => _ = ChangeWebAccessAsync(new UpdateWebAccessRequest(Port: WebPort));
+
+    /// <summary>0: this computer only, 1: the whole network.</summary>
+    public int WebAccessIndex
+    {
+        get => ShowNetworkAccessConfirmation || Web?.Access == "network" ? 1 : 0;
+        set
+        {
+            if (value is < 0 or > 1 || value == WebAccessIndex) return;
+            if (value == 1) ShowNetworkAccessConfirmation = true;
+            else if (ShowNetworkAccessConfirmation) ShowNetworkAccessConfirmation = false;
+            else _ = ChangeWebAccessAsync(new UpdateWebAccessRequest(Access: "local"));
+        }
+    }
+
+    public bool ShowNetworkAccessConfirmation
+    {
+        get => _showNetworkAccessConfirmation;
+        private set
+        {
+            _showNetworkAccessConfirmation = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(WebAccessIndex));
+        }
+    }
+
+    public void ConfirmNetworkAccess()
+    {
+        ShowNetworkAccessConfirmation = false;
+        _ = ChangeWebAccessAsync(new UpdateWebAccessRequest(Access: "network"));
+    }
+
+    public void CancelNetworkAccess() => ShowNetworkAccessConfirmation = false;
+
+    public string WebAddresses => Web is not { Addresses.Count: > 0 } web ? "" : "Open in a browser: " + string.Join(", ", web.Addresses);
+
+    public string WebStatus => _webStatus ?? Web?.Error ?? "";
+    private string? _webStatus;
+
+    private async Task ChangeWebAccessAsync(UpdateWebAccessRequest change)
+    {
+        _webStatus = null;
+        try
+        {
+            await Session.UpdateWebAccessAsync(change);
+            if (change.Port is not null) _webPort = null;
+        }
+        catch (Exception exception) when (DaemonSession.IsExpected(exception)) { _webStatus = exception.Message; }
+        // After a refusal the controls go back to what applies.
+        if (change.Enabled is not null) _requestedWebEnabled = null;
+        OnPropertyChanged(string.Empty);
+    }
+
+    // Logs
+
+    /// <summary>Holds a folder for each program: daemon, desktop and cli.</summary>
+    public string LogsFolder => Path.Combine(FileManager.AppdataPath, "logs");
 
     public bool LimitSavedLogs
     {
-        get => _settings.LogsToKeep != -1;
+        get => Settings.Shared.LogsToKeep != -1;
         set
         {
             if (LimitSavedLogs == value) return;
-            _settings.LogsToKeep = value ? 30 : -1;
-            SaveLogRetention();
+            SaveLogRetention(value ? 30 : -1);
             OnPropertyChanged();
             OnPropertyChanged(nameof(LogsToKeep));
         }
@@ -135,20 +259,19 @@ public class SettingsViewModel : ViewModelBase
 
     public int LogsToKeep
     {
-        get => LimitSavedLogs ? _settings.LogsToKeep : 30;
+        get => LimitSavedLogs ? Settings.Shared.LogsToKeep : 30;
         set
         {
-            if (value < 1 || !LimitSavedLogs || _settings.LogsToKeep == value) return;
-            _settings.LogsToKeep = value;
-            SaveLogRetention();
+            if (value < 1 || !LimitSavedLogs || Settings.Shared.LogsToKeep == value) return;
+            SaveLogRetention(value);
             OnPropertyChanged();
         }
     }
 
-    private void SaveLogRetention()
+    private void SaveLogRetention(int logs)
     {
-        _settings.Save();
-        Logger.KeepLogs = _settings.LogsToKeep;
+        Session.ChangeSettings(new UpdateSharedSettingsRequest(LogsToKeep: logs));
+        Logger.KeepLogs = logs;
         _ = Logger.LogI("Setting changed: LogsToKeep");
     }
 
@@ -187,6 +310,7 @@ public class SettingsViewModel : ViewModelBase
             try
             {
                 CrashReporting.SetLevel((DiagnosticsLevel)value);
+                _ = _app.SendCrashReportsChoiceAsync();
                 CrashReportsStatus = CrashReporting.Describe(DiagnosticsSettings.Load());
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -211,6 +335,7 @@ public class SettingsViewModel : ViewModelBase
         try
         {
             CrashReporting.Save(CrashReporting.LoadLevel() ?? DiagnosticsLevel.Off, CrashReportsServer);
+            _ = _app.SendCrashReportsChoiceAsync();
             _crashReportsServer = null;
             OnPropertyChanged(nameof(CrashReportsServer));
             CrashReportsStatus = CrashReporting.Describe(DiagnosticsSettings.Load());
@@ -237,195 +362,185 @@ public class SettingsViewModel : ViewModelBase
 
     public WindowState WindowState
     {
-        get => _settings.WindowState;
+        get => Settings.WindowState;
         set
         {
-            if (_settings.WindowState == value) return;
+            if (Settings.WindowState == value) return;
             _ = Logger.LogI("Setting changed: WindowState");
-            _settings.WindowState = value;
+            Settings.WindowState = value;
             OnPropertyChanged();
-            _settings.Save();
+            Settings.Save();
         }
     }
 
     public bool NotificationsEnabled
     {
-        get => _settings.Notifications.Enabled;
+        get => Settings.Notifications.Enabled;
         set
         {
-            if (_settings.Notifications.Enabled == value) return;
+            if (Settings.Notifications.Enabled == value) return;
             _ = Logger.LogI("Setting changed: NotificationsEnabled");
-            _settings.Notifications.Enabled = value;
+            Settings.Notifications.Enabled = value;
             OnPropertyChanged();
-            _settings.Save();
+            Settings.Save();
         }
     }
 
     public bool NotifyUpdatesAvailable
     {
-        get => _settings.Notifications.UpdatesAvailable;
+        get => Settings.Notifications.UpdatesAvailable;
         set
         {
-            if (_settings.Notifications.UpdatesAvailable == value) return;
+            if (Settings.Notifications.UpdatesAvailable == value) return;
             _ = Logger.LogI("Setting changed: NotifyUpdatesAvailable");
-            _settings.Notifications.UpdatesAvailable = value;
+            Settings.Notifications.UpdatesAvailable = value;
             OnPropertyChanged();
-            _settings.Save();
+            Settings.Save();
         }
     }
 
     public int UpdateNotificationMode
     {
-        get => _settings.Notifications.RepeatUpdateNotifications ? 1 : 0;
+        get => Settings.Notifications.RepeatUpdateNotifications ? 1 : 0;
         set
         {
             if (value is < 0 or > 1 || UpdateNotificationMode == value) return;
-            _settings.Notifications.RepeatUpdateNotifications = value == 1;
+            Settings.Notifications.RepeatUpdateNotifications = value == 1;
             _ = Logger.LogI("Setting changed: UpdateNotificationMode");
             OnPropertyChanged();
             OnPropertyChanged(nameof(RepeatUpdateNotifications));
-            _settings.Save();
+            Settings.Save();
         }
     }
 
-    public bool RepeatUpdateNotifications => _settings.Notifications.RepeatUpdateNotifications;
+    public bool RepeatUpdateNotifications => Settings.Notifications.RepeatUpdateNotifications;
 
     public int UpdateReminderIntervalMinutes
     {
-        get => _settings.Notifications.UpdateReminderIntervalMinutes;
+        get => Settings.Notifications.UpdateReminderIntervalMinutes;
         set
         {
             if (UpdateReminderIntervalMinutes == value) return;
-            _settings.Notifications.UpdateReminderIntervalMinutes = value;
+            Settings.Notifications.UpdateReminderIntervalMinutes = value;
             _ = Logger.LogI("Setting changed: UpdateReminderIntervalMinutes");
             OnPropertyChanged();
-            _settings.Save();
+            Settings.Save();
         }
     }
 
     public bool NotifyDownloadsCompleted
     {
-        get => _settings.Notifications.DownloadsCompleted;
+        get => Settings.Notifications.DownloadsCompleted;
         set
         {
-            if (_settings.Notifications.DownloadsCompleted == value) return;
+            if (Settings.Notifications.DownloadsCompleted == value) return;
             _ = Logger.LogI("Setting changed: NotifyDownloadsCompleted");
-            _settings.Notifications.DownloadsCompleted = value;
+            Settings.Notifications.DownloadsCompleted = value;
             OnPropertyChanged();
-            _settings.Save();
+            Settings.Save();
         }
     }
 
     public bool NotifyKdeProgress
     {
-        get => _settings.Notifications.KdeProgress;
+        get => Settings.Notifications.KdeProgress;
         set
         {
-            if (_settings.Notifications.KdeProgress == value) return;
+            if (Settings.Notifications.KdeProgress == value) return;
             _ = Logger.LogI("Setting changed: NotifyKdeProgress");
-            _settings.Notifications.KdeProgress = value;
+            Settings.Notifications.KdeProgress = value;
             OnPropertyChanged();
-            _settings.Save();
+            Settings.Save();
         }
     }
 
     public bool LimitNotificationTimes
     {
-        get => _settings.Notifications.LimitToTimeWindow;
+        get => Settings.Notifications.LimitToTimeWindow;
         set
         {
-            if (_settings.Notifications.LimitToTimeWindow == value) return;
+            if (Settings.Notifications.LimitToTimeWindow == value) return;
             _ = Logger.LogI("Setting changed: LimitNotificationTimes");
-            _settings.Notifications.LimitToTimeWindow = value;
+            Settings.Notifications.LimitToTimeWindow = value;
             OnPropertyChanged();
-            _settings.Save();
+            Settings.Save();
         }
     }
 
     public TimeSpan? NotificationStartTime
     {
-        get => _settings.Notifications.StartTime;
+        get => Settings.Notifications.StartTime;
         set
         {
             if (!value.HasValue) return;
-            if (_settings.Notifications.StartTime == value.Value) return;
+            if (Settings.Notifications.StartTime == value.Value) return;
             _ = Logger.LogI("Setting changed: NotificationStartTime");
-            _settings.Notifications.StartTime = value.Value;
+            Settings.Notifications.StartTime = value.Value;
             OnPropertyChanged();
-            _settings.Save();
+            Settings.Save();
         }
     }
 
     public TimeSpan? NotificationEndTime
     {
-        get => _settings.Notifications.EndTime;
+        get => Settings.Notifications.EndTime;
         set
         {
             if (!value.HasValue) return;
-            if (_settings.Notifications.EndTime == value.Value) return;
+            if (Settings.Notifications.EndTime == value.Value) return;
             _ = Logger.LogI("Setting changed: NotificationEndTime");
-            _settings.Notifications.EndTime = value.Value;
+            Settings.Notifications.EndTime = value.Value;
             OnPropertyChanged();
-            _settings.Save();
+            Settings.Save();
         }
     }
 
     public bool AutoCheckForUpdates
     {
-        get => _settings.AutoCheckForUpdates;
+        get => Settings.Shared.AutoCheckForUpdates;
         set
         {
-            if (_settings.AutoCheckForUpdates == value) return;
+            if (Settings.Shared.AutoCheckForUpdates == value) return;
             _ = Logger.LogI("Setting changed: AutoCheckForUpdates");
-            _settings.AutoCheckForUpdates = value;
+            Session.ChangeSettings(new UpdateSharedSettingsRequest(AutoCheckForUpdates: value));
             OnPropertyChanged();
-            _settings.Save();
-            
-            if (value)
-                _mainViewModel.AutoCheckForUpdatesTimer.Start();
-            else
-                _mainViewModel.AutoCheckForUpdatesTimer.Stop();
         }
     }
 
     public int CheckForUpdatesInterval
     {
-        get => _settings.CheckForUpdatesInterval;
+        get => Settings.Shared.CheckForUpdatesInterval;
         set
         {
-            if (_settings.CheckForUpdatesInterval == value) return;
+            if (value < 1 || Settings.Shared.CheckForUpdatesInterval == value) return;
             _ = Logger.LogI("Setting changed: CheckForUpdatesInterval");
-            _settings.CheckForUpdatesInterval = value;
+            Session.ChangeSettings(new UpdateSharedSettingsRequest(CheckForUpdatesInterval: value));
             OnPropertyChanged();
-            _settings.Save();
-            _mainViewModel.AutoCheckForUpdatesTimer.Interval = TimeSpan.FromMinutes(value);
         }
     }
 
     public string GlobalDownloadPath
     {
-        get => _settings.GlobalDownloadPath;
+        get => Settings.Shared.GlobalDownloadPath;
         set
         {
-            if (_settings.GlobalDownloadPath == value) return;
+            if (Settings.Shared.GlobalDownloadPath == value) return;
             _ = Logger.LogI("Setting changed: GlobalDownloadPath");
-            _settings.GlobalDownloadPath = value;
+            Session.ChangeSettings(new UpdateSharedSettingsRequest(GlobalDownloadPath: value));
             OnPropertyChanged();
-            _settings.Save();
         }
     }
 
     public string DefaultAssetRule
     {
-        get => _settings.DefaultAssetRule;
+        get => Settings.Shared.DefaultAssetRule;
         set
         {
             string rule = value ?? "";
-            if (_settings.DefaultAssetRule == rule) return;
+            if (Settings.Shared.DefaultAssetRule == rule) return;
             _ = Logger.LogI("Setting changed: DefaultAssetRule");
-            _settings.DefaultAssetRule = rule;
+            Session.ChangeSettings(new UpdateSharedSettingsRequest(DefaultAssetRule: rule));
             OnPropertyChanged();
-            _settings.Save();
         }
     }
 
@@ -485,9 +600,9 @@ public class SettingsViewModel : ViewModelBase
                 FileTypeChoices = ArchiveFileTypes
             });
             if (file is null) return;
-            _settings.Save();
-            FileManager.SaveRepos();
-            await Task.Run(() => ConfigurationArchive.Export(file.Path.LocalPath, mode.Value, FileManager.AppdataPath));
+            Settings.Save();
+            await Session.SaveChangesAsync();
+            await Session.Client.ExportAsync(new ExportConfigRequest(file.Path.LocalPath, mode.Value.ToString().ToLowerInvariant()));
             ConfigurationStatus = "Configuration exported.";
             _ = Logger.LogI("Configuration export completed");
         }
@@ -504,11 +619,6 @@ public class SettingsViewModel : ViewModelBase
         TopLevel? topLevel = TopLevel.GetTopLevel(visual);
         if (topLevel is null) return;
         ConfigurationStatus = "";
-        if (((App)Application.Current!).DownloadStatusViewModel.IsUpdating)
-        {
-            ConfigurationStatus = "Wait for the current operation to finish before importing configuration.";
-            return;
-        }
         try
         {
             IReadOnlyList<IStorageFile> files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
@@ -518,32 +628,9 @@ public class SettingsViewModel : ViewModelBase
                 FileTypeFilter = [new("Configuration files") { Patterns = ["*.zip", "*.tar.gz", "*.json"] }]
             });
             if (files.Count == 0) return;
-            string path = files[0].Path.LocalPath;
-            if (path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-                await FileManager.ImportRepoConfig(path);
-            else
-            {
-                await Task.Run(() => ConfigurationArchive.Import(path, FileManager.AppdataPath, json =>
-                {
-                    AppSettings imported = JsonSerializer.Deserialize<AppSettings>(json)
-                        ?? throw new InvalidDataException("Invalid application settings.");
-                    if (imported.CheckForUpdatesInterval <= 0)
-                        throw new InvalidDataException("Invalid update interval.");
-                    if (imported.LocalInstallerVersionsToKeep < 0)
-                        throw new InvalidDataException("Invalid installer retention setting.");
-                }));
-                await FileManager.LoadRepos(refreshDetails: false);
-                _settings = AppSettings.Load();
-                _mainViewModel.AppSettings = _settings;
-                _mainViewModel.AutoCheckForUpdatesTimer.Interval = TimeSpan.FromMinutes(_settings.CheckForUpdatesInterval);
-                if (_settings.AutoCheckForUpdates) _mainViewModel.AutoCheckForUpdatesTimer.Start();
-                else _mainViewModel.AutoCheckForUpdatesTimer.Stop();
-                ShowLocalInstallerRetentionConfirmation = false;
-                LocalInstallerRetentionStatus = "";
-                _localInstallerRetentionMode = _settings.LocalInstallerVersionsToKeep.HasValue ? 0 : 1;
-                _localInstallerVersionsToKeep = _settings.LocalInstallerVersionsToKeep ?? LocalInstallerRetention.DefaultVersionsToKeep;
-                OnPropertyChanged(string.Empty);
-            }
+            await Session.SaveChangesAsync();
+            // The repositories, settings and local apps arrive as events, like changes by any other client.
+            await Session.Client.ImportAsync(files[0].Path.LocalPath);
             ConfigurationStatus = "Configuration imported.";
             _ = Logger.LogI("Configuration import completed");
         }

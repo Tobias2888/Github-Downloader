@@ -8,7 +8,7 @@ public static class LocalInstallerRetention
     public const int DefaultVersionsToKeep = 2;
 
     // A null limit means unlimited. Read the shared setting so CLI installs follow it too.
-    public static int? LoadLimit() => LoadLimit(Path.Combine(FileManager.AppdataPath, "appsettings.json"));
+    public static int? LoadLimit() => LoadLimit(SharedSettings.CurrentFilePath);
 
     internal static int? LoadLimit(string path)
     {

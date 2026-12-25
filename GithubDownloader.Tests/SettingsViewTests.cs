@@ -2,7 +2,11 @@ using GithubDownloader.Core.Repositories;
 using GithubDownloader.Core.LocalApplications;
 using GithubDownloader.Core.Configuration;
 using GithubDownloader.Desktop;
+using System.Collections.ObjectModel;
 using System.Reflection;
+using GithubDownloader.Client;
+using GithubDownloader.Core.Contracts;
+using GithubDownloader.Desktop.Services;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
@@ -38,7 +42,7 @@ public sealed class SettingsViewTests
             AppSettings previous = app.MainViewModel.AppSettings;
             try
             {
-                app.MainViewModel.AppSettings = new() { LocalInstallerVersionsToKeep = saved };
+                app.MainViewModel.AppSettings = new() { Shared = new() { LocalInstallerVersionsToKeep = saved } };
                 SettingsView view = new();
                 SettingsViewModel model = Assert.IsType<SettingsViewModel>(view.DataContext);
                 model.LocalInstallerRetentionMode = proposed.HasValue ? 0 : 1;
@@ -51,7 +55,7 @@ public sealed class SettingsViewTests
                     model.LocalInstallerVersionsToKeep++;
                     Assert.False(model.ShowLocalInstallerRetentionConfirmation);
                     model.ConfirmLocalInstallerRetention();
-                    Assert.Equal(saved, app.MainViewModel.AppSettings.LocalInstallerVersionsToKeep);
+                    Assert.Equal(saved, app.MainViewModel.AppSettings.Shared.LocalInstallerVersionsToKeep);
                 }
             }
             finally { app.MainViewModel.AppSettings = previous; }
@@ -92,136 +96,137 @@ public sealed class SettingsViewTests
     [Fact]
     public void OldSettingsKeepPlatformDefaultAndCustomRulesRoundTrip()
     {
-        AppSettings settings = JsonSerializer.Deserialize<AppSettings>("{}")!;
+        SharedSettings settings = JsonSerializer.Deserialize<SharedSettings>("{}")!;
         Assert.Equal(AssetSelection.GetDefaultRule(), settings.DefaultAssetRule);
         Assert.Equal(2, settings.LocalInstallerVersionsToKeep);
         settings.DefaultAssetRule = "*{linux,Linux}*\n! *arm64*";
-        AppSettings restored = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings))!;
+        SharedSettings restored = JsonSerializer.Deserialize<SharedSettings>(JsonSerializer.Serialize(settings))!;
         Assert.Equal(settings.DefaultAssetRule, restored.DefaultAssetRule);
         settings.DefaultAssetRule = "";
-        restored = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings))!;
+        restored = JsonSerializer.Deserialize<SharedSettings>(JsonSerializer.Serialize(settings))!;
         Assert.Empty(restored.DefaultAssetRule);
     }
 
     [Fact]
     public async Task LocalInstallerLimitSavesZeroAndUnlimitedAndPrunesOnlyAfterApply()
     {
-        await _application.Dispatch(() =>
+        await using DaemonProcess daemon = new();
+        LocalAppStore apps = new(Path.Combine(daemon.Data, "local-apps.json"));
+        List<LocalInstallerVersion> versions = [];
+        for (int version = 1; version <= 3; version++)
         {
-            App app = (App)Application.Current!;
-            AppSettings previousSettings = app.MainViewModel.AppSettings;
-            LocalAppStore previousApps = LocalApps.Store;
-            FieldInfo settingsPath = typeof(AppSettings).GetField("_appSettingsFilePath", BindingFlags.NonPublic | BindingFlags.Static)!;
-            string previousPath = (string)settingsPath.GetValue(null)!;
-            string root = Path.Combine(Path.GetTempPath(), "ghd-retention-settings-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(root);
-            string path = Path.Combine(root, "appsettings.json");
-            try
+            string installer = Path.Combine(daemon.Data, "local-installers", $"app-v{version}.zip");
+            Directory.CreateDirectory(Path.GetDirectoryName(installer)!);
+            File.WriteAllText(installer, "saved installer");
+            versions.Add(new(installer, DateTimeOffset.UtcNow.AddMinutes(version)));
+        }
+        apps.Save(new()
+        {
+            Id = "example", FileName = "app-v3.zip", InstallationName = "local/example",
+            Kind = LocalAppKind.Archive, InstallerPath = versions[2].Path, InstallerVersions = versions
+        });
+        await daemon.StartAsync();
+        await _application.Dispatch(async () =>
+        {
+            await using DaemonSession session = await daemon.ConnectDesktopAsync();
+            SettingsView view = new();
+            Window window = new() { Content = view, Width = 1120, Height = 750 };
+            window.Show();
+            ComboBox mode = view.FindControl<ComboBox>("LocalInstallerRetentionModeSelector")!;
+            NumericUpDown limit = view.FindControl<NumericUpDown>("LocalInstallerVersionLimit")!;
+            Button save = view.FindControl<Button>("SaveLocalInstallerRetention")!;
+            TextBlock status = view.FindControl<TextBlock>("LocalInstallerRetentionStatus")!;
+            async Task ApplyAsync(Button button)
             {
-                settingsPath.SetValue(null, path);
-                app.MainViewModel.AppSettings = new();
-                LocalApps.Store = new(Path.Combine(root, "local-apps.json"));
-                List<LocalInstallerVersion> versions = [];
-                for (int version = 1; version <= 3; version++)
-                {
-                    string installer = Path.Combine(root, "local-installers", $"app-v{version}.zip");
-                    Directory.CreateDirectory(Path.GetDirectoryName(installer)!);
-                    File.WriteAllText(installer, "saved installer");
-                    versions.Add(new(installer, DateTimeOffset.UtcNow.AddMinutes(version)));
-                }
-                LocalApps.Store.Save(new()
-                {
-                    Id = "example", FileName = "app-v3.zip", InstallationName = "local/example",
-                    Kind = LocalAppKind.Archive, InstallerPath = versions[2].Path, InstallerVersions = versions
-                });
-                SettingsView view = new();
-                ComboBox mode = view.FindControl<ComboBox>("LocalInstallerRetentionModeSelector")!;
-                NumericUpDown limit = view.FindControl<NumericUpDown>("LocalInstallerVersionLimit")!;
-                Button save = view.FindControl<Button>("SaveLocalInstallerRetention")!;
-                Assert.Equal(0, mode.SelectedIndex);
-                Assert.True(limit.IsEffectivelyEnabled);
-                Assert.Equal(2m, limit.Value);
-                mode.SelectedIndex = 0;
-                limit.Value = 2;
-                Assert.True(limit.IsEffectivelyEnabled);
-                Assert.All(versions, version => Assert.True(File.Exists(version.Path)));
-                save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.Equal(2, AppSettings.Load().LocalInstallerVersionsToKeep);
-                Assert.Equal(2, LocalInstallerRetention.LoadLimit(path));
-                Assert.Equal(2, Assert.Single(LocalApps.Store.Read()).InstallerVersions.Count);
-                Assert.False(File.Exists(versions[0].Path));
-                app.MainViewModel.AppSettings = AppSettings.Load();
-                SettingsView restored = new();
-                Assert.Equal(0, restored.FindControl<ComboBox>("LocalInstallerRetentionModeSelector")!.SelectedIndex);
-                Assert.Equal(2m, restored.FindControl<NumericUpDown>("LocalInstallerVersionLimit")!.Value);
+                status.Text = "";
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await DesktopConnection.UntilAsync(() => status.Text!.Contains("Saved"), "the limit was applied");
+            }
 
-                mode.SelectedIndex = 1;
-                save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.Null(AppSettings.Load().LocalInstallerVersionsToKeep);
-                Assert.Equal(2, Assert.Single(LocalApps.Store.Read()).InstallerVersions.Count);
-                mode.SelectedIndex = 0;
-                limit.Value = 0;
-                save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.True(view.FindControl<TextBlock>("LocalInstallerRetentionWarning")!.IsVisible);
-                Assert.True(view.FindControl<Border>("LocalInstallerRetentionConfirmation")!.IsVisible);
-                Assert.Null(AppSettings.Load().LocalInstallerVersionsToKeep);
-                Assert.Equal(2, Assert.Single(LocalApps.Store.Read()).InstallerVersions.Count);
-                view.FindControl<Button>("CancelLocalInstallerRetention")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.False(view.FindControl<Border>("LocalInstallerRetentionConfirmation")!.IsVisible);
-                Assert.Equal(2, Assert.Single(LocalApps.Store.Read()).InstallerVersions.Count);
-                save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                view.FindControl<Button>("ConfirmLocalInstallerRetention")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.Equal(0, AppSettings.Load().LocalInstallerVersionsToKeep);
-                LocalApp remaining = Assert.Single(LocalApps.Store.Read());
-                Assert.True(remaining.IsInstalled);
-                Assert.False(remaining.CanReinstall);
-                Assert.Empty(remaining.InstallerVersions);
-                Assert.All(versions, version => Assert.False(File.Exists(version.Path)));
-                Assert.Contains("Saved", view.FindControl<TextBlock>("LocalInstallerRetentionStatus")!.Text);
-            }
-            finally
-            {
-                app.MainViewModel.AppSettings = previousSettings;
-                LocalApps.Store = previousApps;
-                settingsPath.SetValue(null, previousPath);
-                Directory.Delete(root, true);
-            }
-            return Task.CompletedTask;
+            Assert.Equal(0, mode.SelectedIndex);
+            Assert.True(limit.IsEffectivelyEnabled);
+            Assert.Equal(2m, limit.Value);
+            Assert.All(versions, version => Assert.True(File.Exists(version.Path)));
+            await ApplyAsync(save);
+            Assert.Equal(2, daemon.ReadSettings().LocalInstallerVersionsToKeep);
+            Assert.Equal(2, Assert.Single(apps.Read()).InstallerVersions.Count);
+            Assert.False(File.Exists(versions[0].Path));
+            Assert.Equal(2m, new SettingsView().FindControl<NumericUpDown>("LocalInstallerVersionLimit")!.Value);
+
+            mode.SelectedIndex = 1;
+            await ApplyAsync(save);
+            Assert.Null(daemon.ReadSettings().LocalInstallerVersionsToKeep);
+            Assert.Equal(2, Assert.Single(apps.Read()).InstallerVersions.Count);
+            mode.SelectedIndex = 0;
+            limit.Value = 0;
+            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.True(view.FindControl<TextBlock>("LocalInstallerRetentionWarning")!.IsVisible);
+            Assert.True(view.FindControl<Border>("LocalInstallerRetentionConfirmation")!.IsVisible);
+            Assert.Null(daemon.ReadSettings().LocalInstallerVersionsToKeep);
+            view.FindControl<Button>("CancelLocalInstallerRetention")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.False(view.FindControl<Border>("LocalInstallerRetentionConfirmation")!.IsVisible);
+            Assert.Equal(2, Assert.Single(apps.Read()).InstallerVersions.Count);
+            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await ApplyAsync(view.FindControl<Button>("ConfirmLocalInstallerRetention")!);
+            Assert.Equal(0, daemon.ReadSettings().LocalInstallerVersionsToKeep);
+            LocalApp remaining = Assert.Single(apps.Read());
+            Assert.True(remaining.IsInstalled);
+            Assert.False(remaining.CanReinstall);
+            Assert.Empty(remaining.InstallerVersions);
+            Assert.All(versions, version => Assert.False(File.Exists(version.Path)));
+            window.Close();
         }, CancellationToken.None);
     }
 
     [Fact]
-    public async Task DefaultRuleEditorSavesChangesAndAllowsManualSelection()
+    public async Task SharedSettingsAreSavedByTheDaemonAndFollowOtherClients()
     {
-        await _application.Dispatch(() =>
+        await using DaemonProcess daemon = await new DaemonProcess().StartAsync();
+        int previousRetention = LoggerLib.Logger.KeepLogs;
+        try
         {
-            App app = (App)Application.Current!;
-            AppSettings previousSettings = app.MainViewModel.AppSettings;
-            FieldInfo settingsPath = typeof(AppSettings).GetField("_appSettingsFilePath", BindingFlags.NonPublic | BindingFlags.Static)!;
-            string previousPath = (string)settingsPath.GetValue(null)!;
-            string temporaryPath = Path.Combine(Path.GetTempPath(), $"asset-rule-settings-{Guid.NewGuid()}.json");
-            try
+            await _application.Dispatch(async () =>
             {
-                settingsPath.SetValue(null, temporaryPath);
-                app.MainViewModel.AppSettings = new();
+                await using DaemonSession session = await daemon.ConnectDesktopAsync();
                 SettingsView view = new();
-                TextBox editor = view.FindControl<TextBox>("TbxDefaultAssetRule")!;
-                Assert.Equal(AssetSelection.GetDefaultRule(), editor.Text);
-                editor.Text = "*.zip\n! *arm64*";
-                Assert.Equal(editor.Text, app.MainViewModel.AppSettings.DefaultAssetRule);
-                Assert.Equal(editor.Text, AppSettings.Load().DefaultAssetRule);
-                Assert.Equal(editor.Text, new SettingsView().FindControl<TextBox>("TbxDefaultAssetRule")!.Text);
-                editor.Text = "";
-                Assert.Empty(AppSettings.Load().DefaultAssetRule);
-            }
-            finally
-            {
-                app.MainViewModel.AppSettings = previousSettings;
-                settingsPath.SetValue(null, previousPath);
-                File.Delete(temporaryPath);
-            }
-            return Task.CompletedTask;
-        }, CancellationToken.None);
+                Window window = new() { Content = view, Width = 1120, Height = 750 };
+                window.Show();
+                TextBox rule = view.FindControl<TextBox>("TbxDefaultAssetRule")!;
+                ToggleSwitch limit = view.FindControl<ToggleSwitch>("TglLimitSavedLogs")!;
+                NumericUpDown count = view.FindControl<NumericUpDown>("SavedLogLimit")!;
+                Assert.Equal(AssetSelection.GetDefaultRule(), rule.Text);
+                Assert.NotNull(view.FindControl<Button>("OpenLogsFolderButton")!.Command);
+                Assert.True(limit.IsChecked);
+                Assert.Equal(30m, count.Value);
+                limit.IsChecked = false;
+                Assert.False(count.IsEffectivelyEnabled);
+                limit.IsChecked = true;
+                count.Value = 7;
+                rule.Text = "*.zip\n! *arm64*";
+                Assert.Equal(7, LoggerLib.Logger.KeepLogs);
+                await session.SaveChangesAsync();
+                Assert.Equal(7, daemon.ReadSettings().LogsToKeep);
+                Assert.Equal(rule.Text, daemon.ReadSettings().DefaultAssetRule);
+                Assert.Equal(rule.Text, new SettingsView().FindControl<TextBox>("TbxDefaultAssetRule")!.Text);
+
+                // An empty rule means choosing by hand and must not turn into the default.
+                rule.Text = "";
+                await DesktopConnection.UntilAsync(() => daemon.ReadSettings().DefaultAssetRule == "", "the edit saved itself");
+
+                // An edit that is not saved yet stays, everything else follows the other client.
+                rule.Text = "mine";
+                using DaemonClient other = new("cli", daemon.Socket);
+                await other.UpdateSettingsAsync(new UpdateSharedSettingsRequest(LogsToKeep: 12, DefaultAssetRule: "theirs"));
+                await DesktopConnection.UntilAsync(() => count.Value == 12m, "the other client's change appeared");
+                Assert.Equal("mine", rule.Text);
+                Assert.Equal(12, LoggerLib.Logger.KeepLogs);
+                await session.SaveChangesAsync();
+                Assert.Equal("mine", daemon.ReadSettings().DefaultAssetRule);
+                Assert.Equal(12, daemon.ReadSettings().LogsToKeep);
+                window.Close();
+            }, CancellationToken.None);
+        }
+        finally { LoggerLib.Logger.KeepLogs = previousRetention; }
     }
 
     [Fact]
@@ -233,10 +238,12 @@ public sealed class SettingsViewTests
             AppSettings previousSettings = app.MainViewModel.AppSettings;
             FieldInfo settingsPath = typeof(AppSettings).GetField("_appSettingsFilePath", BindingFlags.NonPublic | BindingFlags.Static)!;
             string previousPath = (string)settingsPath.GetValue(null)!;
+            string previousSharedPath = SharedSettings.FilePath;
             string temporaryPath = Path.Combine(Path.GetTempPath(), $"notification-settings-{Guid.NewGuid()}.json");
             try
             {
                 settingsPath.SetValue(null, temporaryPath);
+                SharedSettings.FilePath = temporaryPath + ".shared";
                 app.MainViewModel.AppSettings = new();
                 SettingsView view = new();
                 ToggleSwitch kdeProgress = view.FindControl<ToggleSwitch>("TglKdeProgress")!;
@@ -266,56 +273,9 @@ public sealed class SettingsViewTests
             {
                 app.MainViewModel.AppSettings = previousSettings;
                 settingsPath.SetValue(null, previousPath);
+                SharedSettings.FilePath = previousSharedPath;
                 File.Delete(temporaryPath);
-            }
-            return Task.CompletedTask;
-        }, CancellationToken.None);
-    }
-
-    [Fact]
-    public async Task LogSettingsPersistAndConfigureLoggerLib()
-    {
-        await _application.Dispatch(() =>
-        {
-            App app = (App)Application.Current!;
-            AppSettings previousSettings = app.MainViewModel.AppSettings;
-            int previousRetention = LoggerLib.Logger.KeepLogs;
-            FieldInfo settingsPath = typeof(AppSettings).GetField("_appSettingsFilePath", BindingFlags.NonPublic | BindingFlags.Static)!;
-            string previousPath = (string)settingsPath.GetValue(null)!;
-            string temporaryPath = Path.Combine(Path.GetTempPath(), $"log-settings-{Guid.NewGuid()}.json");
-            try
-            {
-                settingsPath.SetValue(null, temporaryPath);
-                app.MainViewModel.AppSettings = new();
-                SettingsView view = new();
-                ToggleSwitch limit = view.FindControl<ToggleSwitch>("TglLimitSavedLogs")!;
-                NumericUpDown count = view.FindControl<NumericUpDown>("SavedLogLimit")!;
-                Button open = view.FindControl<Button>("OpenLogsFolderButton")!;
-                Assert.NotNull(open.Command);
-                Assert.True(limit.IsChecked);
-                Assert.Equal(30m, count.Value);
-                Assert.True(count.IsEffectivelyEnabled);
-                limit.IsChecked = false;
-                Assert.False(count.IsEffectivelyEnabled);
-                limit.IsChecked = true;
-                count.Value = 7;
-                Assert.True(count.IsEffectivelyEnabled);
-                Assert.Equal(7, AppSettings.Load().LogsToKeep);
-                Assert.Equal(7, LoggerLib.Logger.KeepLogs);
-                app.MainViewModel.AppSettings = AppSettings.Load();
-                SettingsView restored = new();
-                Assert.True(restored.FindControl<ToggleSwitch>("TglLimitSavedLogs")!.IsChecked);
-                Assert.Equal(7m, restored.FindControl<NumericUpDown>("SavedLogLimit")!.Value);
-                restored.FindControl<ToggleSwitch>("TglLimitSavedLogs")!.IsChecked = false;
-                Assert.Equal(-1, AppSettings.Load().LogsToKeep);
-                Assert.Equal(-1, LoggerLib.Logger.KeepLogs);
-            }
-            finally
-            {
-                app.MainViewModel.AppSettings = previousSettings;
-                LoggerLib.Logger.KeepLogs = previousRetention;
-                settingsPath.SetValue(null, previousPath);
-                File.Delete(temporaryPath);
+                File.Delete(temporaryPath + ".shared");
             }
             return Task.CompletedTask;
         }, CancellationToken.None);
@@ -326,40 +286,31 @@ public sealed class SettingsViewTests
     {
         await _application.Dispatch(() =>
         {
-            Repo[] previous = UpdateManager.Repos.ToArray();
-            UpdateManager.Repos.Clear();
+            ObservableCollection<Repo> repos = ((App)Application.Current!).Session.Repos;
             Repo excluded = new() { Url = "https://github.com/owner/excluded", Name = "owner/excluded", ExcludedFromDownloadAll = true };
-            UpdateManager.Repos.Add(new Repo { Url = "https://github.com/owner/included", Name = "owner/included" });
-            UpdateManager.Repos.Add(excluded);
-            try
-            {
-                SettingsView view = new();
-                Border confirmation = view.FindControl<Border>("ReinstallConfirmation")!;
-                Button reinstall = view.FindControl<Button>("ReinstallAll")!;
-                Button confirm = view.FindControl<Button>("ConfirmReinstall")!;
-                Assert.False(confirmation.IsVisible);
+            repos.Add(new Repo { Url = "https://github.com/owner/included", Name = "owner/included" });
+            repos.Add(excluded);
+            SettingsView view = new();
+            Border confirmation = view.FindControl<Border>("ReinstallConfirmation")!;
+            Button reinstall = view.FindControl<Button>("ReinstallAll")!;
+            Button confirm = view.FindControl<Button>("ConfirmReinstall")!;
+            Assert.False(confirmation.IsVisible);
 
-                reinstall.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.True(confirmation.IsVisible);
-                Assert.Equal("Re-download and reinstall all 2 repositories?",
-                    view.FindControl<TextBlock>("ReinstallQuestion")!.Text);
-                Assert.True(confirm.IsEnabled);
+            reinstall.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.True(confirmation.IsVisible);
+            Assert.Equal("Re-download and reinstall all 2 repositories?",
+                view.FindControl<TextBlock>("ReinstallQuestion")!.Text);
+            Assert.True(confirm.IsEnabled);
 
-                view.FindControl<Button>("CancelReinstall")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.False(confirmation.IsVisible);
-                Assert.True(excluded.ExcludedFromDownloadAll);
-                Assert.Equal(2, UpdateManager.Repos.Count);
+            view.FindControl<Button>("CancelReinstall")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.False(confirmation.IsVisible);
+            Assert.True(excluded.ExcludedFromDownloadAll);
+            Assert.Equal(2, repos.Count);
 
-                UpdateManager.Repos.Clear();
-                reinstall.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.Equal("No repositories to reinstall.", view.FindControl<TextBlock>("ReinstallQuestion")!.Text);
-                Assert.False(confirm.IsEnabled);
-            }
-            finally
-            {
-                UpdateManager.Repos.Clear();
-                foreach (Repo repo in previous) UpdateManager.Repos.Add(repo);
-            }
+            repos.Clear();
+            reinstall.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal("No repositories to reinstall.", view.FindControl<TextBlock>("ReinstallQuestion")!.Text);
+            Assert.False(confirm.IsEnabled);
             return Task.CompletedTask;
         }, CancellationToken.None);
     }

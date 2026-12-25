@@ -1,0 +1,6 @@
+
+pre_install() { before_install; }
+pre_upgrade() { before_install; }
+post_install() { after_install; }
+post_upgrade() { after_install; }
+pre_remove() { before_remove; }

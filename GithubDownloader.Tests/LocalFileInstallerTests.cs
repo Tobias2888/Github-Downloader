@@ -1,3 +1,4 @@
+using GithubDownloader.Client;
 using GithubDownloader.Core.LocalApplications;
 using GithubDownloader.Core.Installation;
 using GithubDownloader.Core.History;
@@ -195,20 +196,17 @@ public sealed class LocalFileInstallerTests : IDisposable
     }
 
     [Fact]
-    public async Task CliLocalInstallParsesPathsAndReportsFailureWithoutClaimingSuccess()
+    public async Task CliLocalInstallRejectsWrongArgumentsWithoutStartingTheDaemon()
     {
         using StringWriter output = new();
         using StringWriter error = new();
-        Assert.Equal(2, await ArgInstallLocal.ExecuteAsync(["install-local"], output, error));
-        Assert.Equal(2, await ArgInstallLocal.ExecuteAsync(["install-local", "file.zip", "--wrong", "folder"], output, error));
-        Assert.Equal(1, await ArgInstallLocal.ExecuteAsync(["install-local", "my archive.zip", "--extract-to", "chosen folder"], output, error,
-            (file, status, progress, directory) =>
-            {
-                Assert.Equal("my archive.zip", file);
-                Assert.Equal("chosen folder", directory);
-                return Task.FromResult(false);
-            }));
-        Assert.Contains("installation failed", output.ToString());
+        string text = Path.Combine(_root, "notes.txt");
+        await File.WriteAllTextAsync(text, "no installer");
+        Task<DaemonClient> Connect() => throw new InvalidOperationException("must not connect");
+        Assert.Equal(2, await ArgInstallLocal.ExecuteAsync(["install-local"], output, error, Connect));
+        Assert.Equal(2, await ArgInstallLocal.ExecuteAsync(["install-local", "file.zip", "--wrong", "folder"], output, error, Connect));
+        Assert.Equal(1, await ArgInstallLocal.ExecuteAsync(["install-local", "does-not-exist.zip"], output, error, Connect));
+        Assert.Equal(2, await ArgInstallLocal.ExecuteAsync(["install-local", text], output, error, Connect));
         Assert.DoesNotContain("Local file installed.", output.ToString());
     }
 

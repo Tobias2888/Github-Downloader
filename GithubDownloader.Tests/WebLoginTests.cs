@@ -1,4 +1,4 @@
-using GithubDownloader.Web.Services;
+using GithubDownloader.Daemon.Services;
 using Microsoft.AspNetCore.Http;
 using Xunit;
 
@@ -113,7 +113,7 @@ public sealed class WebLoginTests
 
         DefaultHttpContext api = new();
         api.Request.Method = "POST";
-        api.Request.Path = "/api/updates/install";
+        api.Request.Path = "/api/updates/rootstatus";
         await LoginGate.InvokeAsync(api, next);
         Assert.Equal(StatusCodes.Status401Unauthorized, api.Response.StatusCode);
         Assert.False(reached);

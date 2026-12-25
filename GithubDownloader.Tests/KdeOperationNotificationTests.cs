@@ -41,7 +41,7 @@ public sealed class KdeOperationNotificationTests
         FakeJob job = new();
         KdeOperationNotification notification = KdeOperationNotification.StartForTest(
             () => Task.FromResult<KdeOperationNotification.INotificationJob>(job), "Updating");
-        UpdateManager.NotifyRepositoryStarted("owner/repo");
+        notification.SetRepository("owner/repo");
         notification.ReportStatus("Downloading owner/repo");
 
         Assert.True(await notification.FinishAsync(true));
@@ -55,7 +55,7 @@ public sealed class KdeOperationNotificationTests
         FakeJob job = new();
         KdeOperationNotification notification = KdeOperationNotification.StartForTest(
             () => Task.FromResult<KdeOperationNotification.INotificationJob>(job), "Reinstalling owner/repo");
-        UpdateManager.NotifyRepositoryStarted("owner/repo");
+        notification.SetRepository("owner/repo");
         notification.ReportStatus("Downloading owner/repo");
 
         Assert.True(await notification.FinishAsync(true));

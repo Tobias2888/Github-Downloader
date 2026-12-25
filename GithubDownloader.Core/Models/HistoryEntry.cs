@@ -19,6 +19,8 @@ public enum HistoryOutcome
 public sealed record HistoryEntry
 {
     public Guid Id { get; init; }
+    /// <summary>The job that caused this entry, as shown in the log; empty for entries of older versions.</summary>
+    public string JobId { get; init; } = "";
     public Guid? ParentId { get; init; }
     public Guid? BatchId { get; init; }
     public bool IsBatch { get; init; }

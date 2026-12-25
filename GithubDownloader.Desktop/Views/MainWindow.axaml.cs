@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -25,6 +26,11 @@ public partial class MainWindow : Window
         WindowState savedState = _mainViewModel.AppSettings.WindowState;
         WindowState = savedState == WindowState.Minimized ? WindowState.Normal : savedState;
     }
+
+    private void OpenWebUi_OnClick(object? sender, RoutedEventArgs e) =>
+        Process.Start(new ProcessStartInfo("http://localhost:2008") { UseShellExecute = true });
+
+    private void CloseNotice_OnClick(object? sender, RoutedEventArgs e) => _mainViewModel.Notice = null;
 
     private void Window_OnClosing(object? sender, WindowClosingEventArgs e)
     {

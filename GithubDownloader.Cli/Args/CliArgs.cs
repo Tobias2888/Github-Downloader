@@ -1,5 +1,6 @@
 using System.Globalization;
 using GithubDownloader.Core;
+using GithubDownloader.Core.Models;
 
 namespace GithubDownloader.Cli.Args;
 
@@ -13,8 +14,8 @@ internal static class CliArgs
     /// Parses a repository id and checks that it names a tracked repository.
     /// Writes an error and returns false for non-numeric, negative or out-of-range values.
     /// </summary>
-    internal static bool TryParseRepoId(string value, TextWriter error, out int repoId) =>
-        TryParseIndex(value, UpdateManager.Repos.Count, "repo id", $"{AppInfo.CliName} list repos", error, out repoId);
+    internal static bool TryParseRepoId(string value, IReadOnlyList<Repo> repos, TextWriter error, out int repoId) =>
+        TryParseIndex(value, repos.Count, "repo id", $"{AppInfo.CliName} list repos", error, out repoId);
 
     internal static bool TryParseIndex(string value, int count, string label, string listCommand,
         TextWriter error, out int index)

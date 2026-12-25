@@ -1,10 +1,8 @@
-using GithubDownloader.Core.Installation;
 using GithubDownloader.Core.Configuration;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -13,10 +11,12 @@ using Avalonia.Markup.Xaml;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
-using FileLib;
+using GithubDownloader.Client;
 using GithubDownloader.Core;
+using GithubDownloader.Core.Contracts;
 using GithubDownloader.Core.Diagnostics;
 using GithubDownloader.Core.Models;
+using GithubDownloader.Core.Notifications;
 using GithubDownloader.Desktop.Enums;
 using GithubDownloader.Desktop.Models;
 using GithubDownloader.Desktop.Services;
@@ -32,6 +32,12 @@ public partial class App : Application
     public DownloadStatusViewModel DownloadStatusViewModel { get; } = new();
     public HomeViewModel HomeViewModel { get; } = new();
     public RepoDetailsViewModel RepoDetailsViewModel { get; } = new();
+
+    /// <summary>The connection to the daemon, which does all the work.</summary>
+    public DaemonSession Session { get; }
+
+    /// <summary>Asks which of the extracted files starts an app.</summary>
+    internal Func<string, IReadOnlyList<string>, Task<string?>> SelectExecutable { get; set; }
     
     public MainWindow? MainWindow;
     private TrayIcon _trayIcon = new();
@@ -42,13 +48,93 @@ public partial class App : Application
     {
         Notifications = new(() => MainViewModel.AppSettings.Notifications,
             message => DesktopNotificationSender.SendAsync(message, ShowMainWindow));
+        SelectExecutable = SelectArchiveExecutableAsync;
+        Session = new DaemonSession(() => MainViewModel.AppSettings.Shared);
+        Session.ReposChanged += Session_OnReposChanged;
+        Session.SettingsChanged += () => Logger.KeepLogs = MainViewModel.AppSettings.Shared.LogsToKeep;
+        Session.StatusChanged += Session_OnStatusChanged;
+        Session.ConnectionChanged += () =>
+        {
+            MainViewModel.ConnectionProblem = Session.Problem;
+            MainViewModel.IsServerMode = Session.IsServerMode;
+        };
+        Session.JobChanged += Session_OnJobChanged;
+        Session.SaveFailed += ShowProblem;
+        DownloadStatusViewModel.CancelRequested += id => _ = CancelJobAsync(id);
+        DownloadStatusViewModel.LogRequested += ShowDaemonLog;
+    }
+
+    /// <summary>Shows what went wrong in the main window.</summary>
+    internal void ShowProblem(string message)
+    {
+        _ = Logger.LogW(message);
+        MainViewModel.Notice = message;
+    }
+
+    private void Session_OnReposChanged()
+    {
+        UpdateIcon();
+        if (MainViewModel.CurrentPage is RepoDetailsViewModel && RepoDetailsViewModel.Repo is Repo repo && !Session.Repos.Contains(repo))
+            MainViewModel.SwitchPage(ViewNames.Home);
+    }
+
+    private void Session_OnStatusChanged()
+    {
+        if (Session.Status is not { } status) return;
+        // Another interface changed the choice.
+        if (status.CrashReports != CrashReporting.LevelName(CrashReporting.Settings.Level)) CrashReporting.Reload();
+        if (status.ClosingForUpdate) ShutdownForSelfUpdate();
+    }
+
+    private readonly HashSet<string> _askedPrompts = [];
+
+    private void Session_OnJobChanged(JobResponse job)
+    {
+        DownloadStatusViewModel.Update(Session.Jobs, job);
+        if (job.Prompt is { Kind: "executable" } prompt && _askedPrompts.Add(prompt.Id)) _ = AnswerAsync(job, prompt);
+        if (DaemonSession.IsOpen(job)) return;
+        if (job.Kind == JobKinds.Search) _ = Notifications.NotifyUpdatesAvailableAsync(Session.Repos);
+        // The import also replaced this app's own settings.
+        if (job is { Kind: JobKinds.Import, State: JobStates.Succeeded }) MainViewModel.AppSettings = AppSettings.Load();
+    }
+
+    private async Task AnswerAsync(JobResponse job, JobPromptResponse prompt)
+    {
+        string? path = await SelectExecutable(prompt.Text, prompt.Choices);
+        await TryAsync(() => Session.Client.AnswerJobAsync(job.Id, prompt.Id, path));
+    }
+
+    private async Task CancelJobAsync(string id)
+    {
+        if (!await TryAsync(() => Session.Client.CancelJobAsync(id))) DownloadStatusViewModel.CancelFailed(id);
+    }
+
+    /// <summary>Runs a request to the daemon; if it fails, shows why and returns false.</summary>
+    internal async Task<bool> TryAsync(Func<Task> request)
+    {
+        try
+        {
+            await request();
+            return true;
+        }
+        catch (Exception exception) when (DaemonSession.IsExpected(exception))
+        {
+            ShowProblem(exception.Message);
+            return false;
+        }
+    }
+
+    internal void ShowDaemonLog(string? job)
+    {
+        Views.DaemonLogsWindow window = new(Session, job);
+        if (MainWindow is { IsVisible: true }) window.Show(MainWindow);
+        else window.Show();
     }
 
     internal void ShutdownForSelfUpdate()
     {
         if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
             throw new InvalidOperationException("Self-updates require the desktop application.");
-        MainViewModel.AutoCheckForUpdatesTimer.Stop();
         _notificationTimer.Stop();
         _trayIcon.IsVisible = false;
         desktop.Shutdown();
@@ -89,6 +175,7 @@ public partial class App : Application
             // Closing the dialog without choosing asks again at the next start.
             if (level is null) return;
             CrashReporting.SetLevel(level.Value);
+            await SendCrashReportsChoiceAsync();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -100,66 +187,71 @@ public partial class App : Application
         }
     }
 
-    public async Task<bool> RunDownloadsAsync(Func<CancellationToken, Task<bool>> operation, IEnumerable<Repo> repositories, string title = "Downloading updates")
+    /// <summary>Tells the running daemon about the saved choice; a daemon that starts later reads it itself.</summary>
+    internal async Task SendCrashReportsChoiceAsync()
     {
-        Repo[] downloads = repositories.ToArray();
-        bool succeeded = await DownloadStatusViewModel.RunAsync(operation, title);
-        if (succeeded && !DownloadStatusViewModel.CompletionNotificationHandled)
+        DiagnosticsSettings diagnostics = DiagnosticsSettings.Load();
+        if (Session.Status is null || CrashReporting.LevelName(diagnostics.Level) is not string level) return;
+        await TryAsync(() => Session.Client.SetCrashReportsAsync(new SetCrashReportsRequest(level, diagnostics.CustomServer)));
+    }
+
+    /// <summary>
+    /// Runs a job in the daemon, shows its progress and reports the result. Returns whether it succeeded. The job
+    /// goes on if this app is closed.
+    /// </summary>
+    public async Task<bool> RunJobAsync(StartJobRequest request, bool showNotification = true)
+    {
+        KdeOperationNotification? notification = null;
+        long reported = 0;
+        void Report(JobResponse state)
         {
-            await Notifications.NotifyDownloadsCompletedAsync(downloads.Length,
-                downloads.Length == 1 ? downloads[0].Name : null);
+            if (reported == 0)
+            {
+                // A short job can be over before the answer to its request arrives.
+                if (state.State != JobStates.Succeeded) DownloadStatusViewModel.Show();
+                notification = KdeOperationNotification.Start(state.Title, () => Dispatcher.UIThread.Post(() => DownloadStatusViewModel.Cancel(state.Id)),
+                    enabled: showNotification && ApplicationLifetime is IClassicDesktopStyleApplicationLifetime
+                        && MainViewModel.AppSettings.Notifications.KdeProgress && MainViewModel.AppSettings.Notifications.AllowsNotifications(DateTime.Now));
+            }
+            notification?.SetRepository(state.Progress.CurrentItem);
+            OperationLogEntry? last = state.Progress.Logs.LastOrDefault(entry => entry.Sequence > reported);
+            if (state.Progress.Transfer is not null) notification?.ReportTransfer(state.Progress.Transfer);
+            else if (last is not null || state.Progress.Status.Length > 0) notification?.ReportStatus(last?.Message ?? state.Progress.Status);
+            reported = Math.Max(1, last?.Sequence ?? reported);
+        }
+
+        JobResponse job;
+        try { job = await Session.RunJobAsync(request, Report); }
+        catch (Exception exception) when (DaemonSession.IsExpected(exception))
+        {
+            ShowProblem(exception.Message);
+            return false;
+        }
+
+        bool succeeded = job.State == JobStates.Succeeded;
+        bool reportedNatively = notification is not null && await notification.FinishAsync(succeeded, job.State == JobStates.Cancelled, job.Error);
+        if (succeeded && !reportedNatively && job.Kind is JobKinds.Update or JobKinds.Reinstall)
+        {
+            JobItemResult[] updated = job.Results.Where(result => result.Status == HistoryStatus.Succeeded).ToArray();
+            await Notifications.NotifyDownloadsCompletedAsync(updated.Length, updated.Length == 1 ? updated[0].Name : null);
         }
         return succeeded;
     }
 
-    public async Task<bool> UpdateRepoAsync(Repo repo, bool reinstall = false, bool checkForUpdates = false)
+    public Task<bool> UpdateRepoAsync(Repo repo, bool reinstall = false, bool checkForUpdates = false)
     {
         _ = Logger.LogI(reinstall ? "Repository reinstall requested" : "Repository update requested");
-        bool performedUpdate = false;
-        bool succeeded = await DownloadStatusViewModel.RunAsync(async cancellationToken =>
-        {
-            if (checkForUpdates && !await UpdateManager.SearchForUpdates(repo, DownloadStatusViewModel.LogStatus))
-                return false;
-
-            performedUpdate = reinstall || !repo.IsUpToDate;
-            return await UpdateManager.UpdateRepo(repo, DownloadStatusViewModel.LogStatus,
-                DownloadStatusViewModel.LogProgress, reinstall, null, cancellationToken,
-                selectArchiveExecutable: SelectRepositoryArchiveExecutableAsync, operationProgress: DownloadStatusViewModel.ReportProgress);
-        }, $"{(reinstall ? "Reinstalling" : "Updating")} {repo.Name}");
-        if (succeeded && performedUpdate && !DownloadStatusViewModel.CompletionNotificationHandled)
-            await Notifications.NotifyDownloadsCompletedAsync(1, repo.Name);
-        return succeeded;
+        return RunJobAsync(new StartJobRequest(reinstall ? JobKinds.Reinstall : JobKinds.Update, [repo.Url], CheckFirst: checkForUpdates));
     }
 
     public async Task ReinstallAllReposAsync()
     {
-        if (DownloadStatusViewModel.IsUpdating) return;
-        Repo[] repositories = UpdateManager.Repos.ToArray();
-        if (repositories.Length == 0) return;
-
+        if (Session.Repos.Count == 0) return;
         _ = Logger.LogI("Reinstall all repositories confirmed");
-        try
-        {
-            await RunDownloadsAsync(async cancellationToken =>
-            {
-                if (!await UpdateManager.SearchForUpdates(repositories, DownloadStatusViewModel.LogStatus))
-                    return false;
-
-                return await UpdateManager.UpdateReposAsync(repositories,
-                    DownloadStatusViewModel.LogStatus, DownloadStatusViewModel.LogProgress,
-                    downloadAnyways: true, respectExclusions: false,
-                    operationProgress: DownloadStatusViewModel.ReportProgress, cancellationToken: cancellationToken,
-                    selectArchiveExecutable: SelectRepositoryArchiveExecutableAsync);
-            }, repositories, "Reinstalling repositories");
-        }
-        finally
-        {
-            FileManager.SaveRepos();
-            UpdateIcon();
-        }
+        await RunJobAsync(new StartJobRequest(JobKinds.Reinstall, CheckFirst: true, SkipExcluded: false));
     }
 
-    internal Task<string?> SelectRepositoryArchiveExecutableAsync(string directory, IReadOnlyList<string> candidates)
+    private Task<string?> SelectArchiveExecutableAsync(string directory, IReadOnlyList<string> candidates)
     {
         ShowMainWindow();
         return MainWindow is null ? Task.FromResult<string?>(null)
@@ -169,7 +261,7 @@ public partial class App : Application
     public async Task UninstallRepoAsync(Repo repo)
     {
         _ = Logger.LogI("Repository uninstall requested");
-        if (DownloadStatusViewModel.IsUpdating || !repo.CanUninstall || MainWindow is null)
+        if (!repo.CanUninstall || MainWindow is null)
         {
             _ = Logger.LogW("Repository uninstall unavailable");
             return;
@@ -182,41 +274,15 @@ public partial class App : Application
             return;
         }
         _ = Logger.LogI("Repository uninstall confirmed");
-
-        InstallationManager installations = new();
-        await DownloadStatusViewModel.RunAsync(() => installations.UninstallAsync(repo,
-            DownloadStatusViewModel.LogStatus, DownloadStatusViewModel.LogProgress, package), "Uninstall Status");
-        FileManager.SaveRepos();
-        UpdateIcon();
+        await RunJobAsync(new StartJobRequest(JobKinds.Uninstall, [repo.Url], PackageName: package));
     }
-    
+
+    /// <summary>Closes the app. Running jobs belong to the daemon and go on.</summary>
     internal async Task QuitAsync()
     {
         await Logger.LogI("Application quit requested");
-        if (DownloadStatusViewModel.IsUpdating)
-        {
-            // Exiting kills a running download or installation halfway; ask first.
-            ShowMainWindow();
-            if (MainWindow is null) return;
-            bool quit = await Views.ConfirmDialog.ShowAsync(MainWindow, "Quit GitHub Downloader?",
-                "An operation is still running. Quitting now stops it before it finishes and may leave an installation incomplete.",
-                "Quit anyway");
-            if (!quit)
-            {
-                _ = Logger.LogI("Application quit cancelled");
-                return;
-            }
-            await Logger.LogW("Quitting during a running operation");
-        }
-
-        try
-        {
-            FileManager.SaveRepos();
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            _ = Logger.LogE($"Saving repositories before quit failed ({exception.GetType().Name})");
-        }
+        try { await Session.SaveChangesAsync().WaitAsync(TimeSpan.FromSeconds(3)); }
+        catch (TimeoutException) { _ = Logger.LogW("Quitting without waiting longer for the last changes to be saved"); }
 
         // LoggerLib's exit handler blocks until pending log writes finish, and a write started on the UI thread
         // resumes on the UI thread. Exiting from the UI thread would deadlock, so exit from the thread pool and
@@ -276,8 +342,8 @@ public partial class App : Application
             SecretsManager.Initialize("hofinga.gh-downloader.secret");
         }
         
-        string appdataPath = Path.Join(DirectoryHelper.GetAppDataDirPath(), "github-downloader");
-        Logger.LogDir = Path.Join(appdataPath, "logs");
+        // A folder of its own, so that no other process's cleanup deletes the open file.
+        Logger.LogDir = Path.Join(FileManager.AppdataPath, "logs", "desktop");
         Logger.LogToTerminal = true;
         Logger.LogFirstChance = true;
         Logger.LogDebug = false;
@@ -294,70 +360,31 @@ public partial class App : Application
             await Logger.LogE($"Application settings load failed ({exception.GetType().Name})");
             throw;
         }
-        Logger.KeepLogs = MainViewModel.AppSettings.LogsToKeep;
+        Logger.KeepLogs = MainViewModel.AppSettings.Shared.LogsToKeep;
         await Logger.CreateFileAsync();
         _ = Logger.LogI("Application settings loaded");
         CrashReporting.Initialize("desktop");
-        await InitializeRepositoriesAsync(Program.DesktopActivation,
-            async () =>
-            {
-                await FileManager.LoadRepos(refreshDetails: false);
-                WindowsSelfUpdate.Initialize(UpdateManager.Repos);
-            },
-            async () =>
-            {
-                await UpdateManager.UpdateRepoDetails(UpdateManager.Repos);
-                FileManager.SaveRepos();
-            });
+        Session.Connect(new DaemonClient("desktop"));
+        await InitializeAsync(Program.DesktopActivation, Session.Ready);
 
-        MainViewModel.AutoCheckForUpdatesTimer.Interval = TimeSpan.FromMinutes(MainViewModel.AppSettings.CheckForUpdatesInterval);
-        MainViewModel.AutoCheckForUpdatesTimer.Tick += async (_, _) =>
-        {
-            if (MainWindow?.IsVisible == true)
-            {
-                return;
-            }
-
-            _ = Logger.LogI("AutoCheckForUpdates");
-            await DownloadStatusViewModel.RunAsync(() =>
-                UpdateManager.SearchForUpdates(UpdateManager.Repos, DownloadStatusViewModel.LogStatus), showNotification: false);
-            
-            UpdateIcon();
-            FileManager.SaveRepos();
-            await Notifications.NotifyUpdatesAvailableAsync(UpdateManager.Repos);
-        };
-        if (MainViewModel.AppSettings.AutoCheckForUpdates)
-            MainViewModel.AutoCheckForUpdatesTimer.Start();
-
-        _notificationTimer.Tick += async (_, _) =>
-            await Notifications.NotifyUpdatesAvailableAsync(UpdateManager.Repos);
+        _notificationTimer.Tick += async (_, _) => await Notifications.NotifyUpdatesAvailableAsync(Session.Repos);
         _notificationTimer.Start();
     }
 
-    internal async Task InitializeRepositoriesAsync(DesktopActivationService? activation,
-        Func<Task> loadRepositories, Func<Task> refreshRepositories)
+    private static readonly TimeSpan ConnectionWait = TimeSpan.FromSeconds(2);
+
+    /// <summary>Allows the window to open once the repositories are there, or without them if that takes long.</summary>
+    internal async Task InitializeAsync(DesktopActivationService? activation, Task connected)
     {
-        await loadRepositories();
+        await Task.WhenAny(connected, Task.Delay(ConnectionWait));
         UpdateIcon();
-
-        // The cached repository list is ready for binding; network requests must not delay the window.
         activation?.SetShowWindowHandler(ShowMainWindow);
-
-        try
-        {
-            await refreshRepositories();
-            UpdateIcon();
-        }
-        catch (Exception exception)
-        {
-            _ = Logger.LogE($"Startup repository refresh failed ({exception.GetType().Name})");
-        }
     }
 
     /// <summary>Refreshes the "updates available" state shown by the tray icon.</summary>
     internal void UpdateIcon()
     {
-        MainViewModel.HasUpdates = HasAvailableUpdates(UpdateManager.Repos);
+        MainViewModel.HasUpdates = HasAvailableUpdates(Session.Repos);
     }
 
     internal static bool HasAvailableUpdates(IEnumerable<Repo> repositories) =>

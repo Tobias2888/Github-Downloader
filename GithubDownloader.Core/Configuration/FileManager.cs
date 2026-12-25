@@ -2,7 +2,7 @@ using System.Collections.ObjectModel;
 using System.Text.Json;
 using FileLib;
 using GithubDownloader.Core.Models;
-using GithubDownloader.Core.Enums;
+using GithubDownloader.Core.Operations;
 using LoggerLib;
 
 namespace GithubDownloader.Core.Configuration;
@@ -13,6 +13,8 @@ public static class FileManager
     public static readonly string AppdataPath = string.IsNullOrWhiteSpace(DataDirectoryOverride)
         ? Path.Join(DirectoryHelper.GetAppDataDirPath(), "github-downloader")
         : Path.GetFullPath(DataDirectoryOverride);
+    /// <summary>True if the data folder was moved with GITHUB_DOWNLOADER_DATA_DIR.</summary>
+    public static readonly bool HasCustomDataPath = !string.IsNullOrWhiteSpace(DataDirectoryOverride);
     public static readonly string ReposConfigFilePath = Path.Join(AppdataPath, "repos.json");
     public static readonly string CachePath = string.IsNullOrWhiteSpace(DataDirectoryOverride)
         ? Path.Join(DirectoryHelper.GetCacheDirPath(), "github-downloader")
@@ -24,12 +26,16 @@ public static class FileManager
         _ = Logger.LogD("Repository configuration save started");
         try
         {
-            string jsonString = JsonSerializer.Serialize(UpdateManager.Repos, new JsonSerializerOptions
+            // Also covers writing the file, so an older state never replaces a newer one.
+            lock (UpdateManager.RepositoriesLock)
             {
-                WriteIndented = true
-            });
+                string jsonString = JsonSerializer.Serialize(UpdateManager.Repos, new JsonSerializerOptions
+                {
+                    WriteIndented = true
+                });
 
-            AtomicFile.WriteAllText(ReposConfigFilePath, jsonString);
+                AtomicFile.WriteAllText(ReposConfigFilePath, jsonString);
+            }
             _ = Logger.LogD("Repository configuration save completed");
         }
         catch (Exception exception)
@@ -43,7 +49,7 @@ public static class FileManager
     /// Clears the shared download cache. Pass false for read-only callers, which must not delete
     /// files another running instance may still be downloading.
     /// </param>
-    public static async Task LoadRepos(bool refreshDetails = true, bool clearCache = true)
+    public static async Task LoadRepos(bool refreshDetails = false, bool clearCache = true)
     {
         _ = Logger.LogI("Repository configuration load started");
         try
@@ -66,7 +72,7 @@ public static class FileManager
             UpdateManager.Repos ??= [];
             UpdateManager.WatchRepos();
 
-            if (!refreshDetails || UpdateManager.CurPlatform != Platform.Avalonia)
+            if (!refreshDetails)
             {
                 _ = Logger.LogI("Repository configuration loaded");
                 return;
@@ -85,6 +91,7 @@ public static class FileManager
 
     private static void ClearCache()
     {
+        RunningOperations.ThrowIfAny();
         _ = Logger.LogD("Clearing cache");
 
         foreach (string file in Directory.GetFiles(CachePath))
@@ -120,7 +127,7 @@ public static class FileManager
         }
     }
 
-    public static async Task ImportRepoConfig(string sourceFile)
+    public static async Task ImportRepoConfig(string sourceFile, bool refreshDetails = false)
     {
         _ = Logger.LogI("Configuration import started");
         try
@@ -131,8 +138,9 @@ public static class FileManager
                 return;
             }
 
+            RunningOperations.ThrowIfAny();
             File.Copy(sourceFile, Path.Join(AppdataPath, "repos.json"), true);
-            await LoadRepos();
+            await LoadRepos(refreshDetails);
 
             foreach (Repo repo in UpdateManager.Repos)
             {

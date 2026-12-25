@@ -10,6 +10,8 @@ using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using GithubDownloader.Core.Contracts;
+using GithubDownloader.Desktop.Services;
 using GithubDownloader.Desktop.Views;
 using GithubDownloader.Core;
 using GithubDownloader.Core.Models;
@@ -65,10 +67,10 @@ public sealed class LocalAppsViewTests
     [Fact]
     public async Task SavedVersionPickerCancelsWithoutChangesAndInstallsTheChosenArchive()
     {
-        string root = Path.Combine(Path.GetTempPath(), "ghd-version-ui-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
+        await using DaemonProcess daemon = new();
+        string root = daemon.Root;
         LocalAppStore previous = LocalApps.Store;
-        LocalApps.Store = new(Path.Combine(root, "local-apps.json"));
+        LocalApps.Store = new(Path.Combine(daemon.Data, "local-apps.json"));
         string destination = Path.Combine(root, "application");
         try
         {
@@ -82,8 +84,11 @@ public sealed class LocalAppsViewTests
                 }
                 Assert.True(await LocalFileInstaller.InstallAsync(source, _ => { }, _ => { }, destination, null, Path.Combine(root, "cache"), 2));
             }
+            await daemon.StartAsync();
             await _application.Dispatch(async () =>
             {
+                await using DaemonSession session = await daemon.ConnectDesktopAsync();
+                ((App)Application.Current!).SelectExecutable = (_, _) => Task.FromResult<string?>(null);
                 LocalAppsView panel = new();
                 Window window = new() { Content = panel, Width = 1120, Height = 750 };
                 window.Show();
@@ -110,9 +115,7 @@ public sealed class LocalAppsViewTests
                     Assert.Equal("app-v1.zip", Assert.IsType<LocalInstallerVersion>(versions.SelectedItem).FileName);
                     Assert.True(dialog.FindControl<Button>("ConfirmInstall")!.IsEnabled);
                     dialog.FindControl<Button>("ConfirmInstall")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));
-                    while (Assert.Single(LocalApps.Store.Read()).FileName != "app-v1.zip" || ((App)Application.Current!).DownloadStatusViewModel.IsUpdating)
-                        await Task.Delay(10, timeout.Token);
+                    await DesktopConnection.UntilAsync(() => session.Jobs.Any(job => job.State == JobStates.Succeeded), "the version installed");
                     Assert.Equal("version 1", File.ReadAllText(Path.Combine(destination, "application.txt")));
                     Assert.Equal(2, Assert.Single(LocalApps.Store.Read()).InstallerVersions.Count);
                 }
@@ -122,7 +125,6 @@ public sealed class LocalAppsViewTests
         finally
         {
             LocalApps.Store = previous;
-            Directory.Delete(root, true);
         }
     }
 
@@ -131,10 +133,11 @@ public sealed class LocalAppsViewTests
     [InlineData(false)]
     public async Task RemoveIsSeparateFromUninstallAndRequiresConfirmation(bool installed)
     {
-        string root = Path.Combine(Path.GetTempPath(), "ghd-local-remove-ui-" + Guid.NewGuid().ToString("N"));
+        await using DaemonProcess daemon = new();
+        string root = daemon.Root;
         LocalAppStore previous = LocalApps.Store;
-        LocalApps.Store = new(Path.Combine(root, "local-apps.json"));
-        string saved = Path.Combine(root, "local-installers", "example", "example.zip");
+        LocalApps.Store = new(Path.Combine(daemon.Data, "local-apps.json"));
+        string saved = Path.Combine(daemon.Data, "local-installers", "example", "example.zip");
         Directory.CreateDirectory(Path.GetDirectoryName(saved)!);
         File.WriteAllText(saved, "saved installer");
         LocalApp app = new()
@@ -147,15 +150,17 @@ public sealed class LocalAppsViewTests
         LocalApps.Store.Save(app);
         try
         {
+            await daemon.StartAsync();
             await _application.Dispatch(async () =>
             {
+                await using DaemonSession session = await daemon.ConnectDesktopAsync();
+                ((App)Application.Current!).SelectExecutable = (_, _) => Task.FromResult<string?>(null);
                 LocalAppsView panel = new();
                 Window window = new() { Content = panel, Width = 1120, Height = 750 };
                 window.Show();
                 try
                 {
                     await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                    panel.Refresh();
                     window.UpdateLayout();
                     Button[] buttons = panel.GetVisualDescendants().OfType<Button>().ToArray();
                     Button remove = Assert.Single(buttons, button => Equals(button.Content, "Remove"));
@@ -176,7 +181,7 @@ public sealed class LocalAppsViewTests
                     remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     dialog = Assert.Single(window.OwnedWindows.OfType<UninstallRepoDialog>());
                     dialog.FindControl<Button>("ConfirmUninstall")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                    await DesktopConnection.UntilAsync(() => session.LocalApps.Count == 0, "the app disappeared");
                     Assert.Empty(LocalApps.Store.Read());
                     Assert.False(File.Exists(saved));
                     Assert.Empty(panel.FindControl<ItemsControl>("AppsList")!.Items);
@@ -187,16 +192,16 @@ public sealed class LocalAppsViewTests
         finally
         {
             LocalApps.Store = previous;
-            Directory.Delete(root, true);
         }
     }
 
     [Fact]
     public async Task LocalTabShowsPersistedAppsAndUsesLocalUninstallConfirmation()
     {
-        string root = Path.Combine(Path.GetTempPath(), "ghd-local-apps-ui-" + Guid.NewGuid().ToString("N"));
+        await using DaemonProcess daemon = new();
+        string root = daemon.Root;
         LocalAppStore previous = LocalApps.Store;
-        LocalApps.Store = new(Path.Combine(root, "local-apps.json"));
+        LocalApps.Store = new(Path.Combine(daemon.Data, "local-apps.json"));
         LocalApp app = new()
         {
             Id = "example", FileName = "Example.AppImage", InstallationName = "local/example",
@@ -205,8 +210,11 @@ public sealed class LocalAppsViewTests
         LocalApps.Store.Save(app);
         try
         {
+            await daemon.StartAsync();
             await _application.Dispatch(async () =>
             {
+                await using DaemonSession session = await daemon.ConnectDesktopAsync();
+                ((App)Application.Current!).SelectExecutable = (_, _) => Task.FromResult<string?>(null);
                 HomeView home = new();
                 Window window = new() { Content = home, Width = 1120, Height = 750 };
                 window.Show();
@@ -225,7 +233,6 @@ public sealed class LocalAppsViewTests
                     window.UpdateLayout();
                     await Task.Delay(40);
                     LocalAppsView panel = home.FindControl<LocalAppsView>("LocalAppsPanel")!;
-                    panel.Refresh();
                     Assert.True(home.FindControl<TextBox>("TbxUrl")!.IsEffectivelyVisible);
                     Assert.True(panel.IsEffectivelyVisible);
                     Assert.Equal(app.Id, Assert.IsType<LocalApp>(Assert.Single(panel.FindControl<ItemsControl>("AppsList")!.Items)).Id);
@@ -237,8 +244,10 @@ public sealed class LocalAppsViewTests
                     Assert.Single(LocalApps.Store.Read());
                     window.UpdateLayout();
                     window.CaptureRenderedFrame()?.Save("/tmp/github-downloader-local-apps.png", PngBitmapEncoderOptions.Default);
-                    LocalApps.Store.Remove(app.Id);
-                    panel.Refresh();
+                    // Removed by another client.
+                    using (HttpClient other = daemon.Client())
+                    using (HttpResponseMessage response = await other.DeleteAsync("api/local-apps/example")) response.EnsureSuccessStatusCode();
+                    await DesktopConnection.UntilAsync(() => session.LocalApps.Count == 0, "the app disappeared");
                     Assert.Empty(panel.FindControl<ItemsControl>("AppsList")!.Items);
                     Assert.Equal("No local apps installed yet.", panel.FindControl<TextBlock>("ListStatus")!.Text);
                 }
@@ -248,7 +257,6 @@ public sealed class LocalAppsViewTests
         finally
         {
             LocalApps.Store = previous;
-            if (Directory.Exists(root)) Directory.Delete(root, true);
         }
     }
 }

@@ -334,8 +334,8 @@ public sealed class AssetSelectionTests
         repo.AssetRule = rule;
         List<string> messages = [];
         bool success = bulk
-            ? await UpdateManager.UpdateReposAsync(new[] { repo }, messages.Add, messages.Add)
-            : await UpdateManager.UpdateRepo(repo, messages.Add, messages.Add);
+            ? await UpdateManager.UpdateReposAsync(new[] { repo }, messages.Add, messages.Add, InstallationContext.Terminal)
+            : await UpdateManager.UpdateRepo(repo, messages.Add, messages.Add, InstallationContext.Terminal);
         Assert.False(success);
         Assert.Equal("v1", repo.CurrentInstallTag);
         Assert.Contains(messages, message => message.Contains("Download blocked"));
@@ -351,7 +351,7 @@ public sealed class AssetSelectionTests
         second.Name = "owner/second";
         second.AssetRule = "missing*";
         List<string> messages = [];
-        Assert.False(await UpdateManager.UpdateReposAsync(new[] { first, second }, messages.Add, _ => { }));
+        Assert.False(await UpdateManager.UpdateReposAsync(new[] { first, second }, messages.Add, _ => { }, InstallationContext.Terminal));
         Assert.Contains(messages, message => message.StartsWith("Skipped owner/first:"));
         Assert.Contains(messages, message => message.StartsWith("Skipped owner/second:"));
     }
@@ -487,13 +487,13 @@ public sealed class AssetSelectionTests
         await _application.Dispatch(async () =>
         {
             App app = (App)Application.Current!;
-            string previousDefault = app.MainViewModel.AppSettings.DefaultAssetRule;
+            string previousDefault = app.MainViewModel.AppSettings.Shared.DefaultAssetRule;
             Repo repo = NewRepo();
             repo.ReplaceAssets(["linux-x64.zip", "linux-arm64.zip", "windows.zip"], ["x64", "arm64", "windows"]);
             repo.DownloadAssetIndex = 2;
             repo.AssetRule = "*arm64*";
             app.RepoDetailsViewModel.Repo = repo;
-            app.MainViewModel.AppSettings.DefaultAssetRule = defaultRule;
+            app.MainViewModel.AppSettings.Shared.DefaultAssetRule = defaultRule;
             RepoDetailsView details = new();
             Window window = new() { Width = 1100, Height = 850, Content = details };
             window.Show();
@@ -511,7 +511,7 @@ public sealed class AssetSelectionTests
             finally
             {
                 window.Close();
-                app.MainViewModel.AppSettings.DefaultAssetRule = previousDefault;
+                app.MainViewModel.AppSettings.Shared.DefaultAssetRule = previousDefault;
             }
         }, CancellationToken.None);
     }

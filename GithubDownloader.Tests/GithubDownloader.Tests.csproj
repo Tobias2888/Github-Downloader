@@ -12,7 +12,8 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" PrivateAssets="all" />
     <PackageReference Include="Avalonia.Headless" Version="12.1.4" />
     <ProjectReference Include="../GithubDownloader.Core/GithubDownloader.Core.csproj" />
-    <ProjectReference Include="../GithubDownloader.Web/GithubDownloader.Web.csproj" />
+    <ProjectReference Include="../GithubDownloader.Client/GithubDownloader.Client.csproj" />
+    <ProjectReference Include="../GithubDownloader.Daemon/GithubDownloader.Daemon.csproj" />
     <ProjectReference Include="../GithubDownloader.Cli/GithubDownloader.Cli.csproj" />
     <ProjectReference Include="../GithubDownloader.Desktop/GithubDownloader.Desktop.csproj" />
   </ItemGroup>

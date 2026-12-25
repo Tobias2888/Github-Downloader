@@ -1,4 +1,3 @@
-using Avalonia.Threading;
 using GithubDownloader.Desktop.Enums;
 using GithubDownloader.Desktop.Models;
 using LoggerLib;
@@ -54,6 +53,44 @@ public class MainViewModel : ViewModelBase
             OnPropertyChanged();
         }
     }
-    
-    public DispatcherTimer AutoCheckForUpdatesTimer { get; } = new();
+
+    private string? _connectionProblem;
+
+    /// <summary>Why the background service cannot be used; shown until it can.</summary>
+    public string? ConnectionProblem
+    {
+        get => _connectionProblem;
+        set
+        {
+            if (_connectionProblem == value) return;
+            _connectionProblem = value;
+            OnPropertyChanged();
+        }
+    }
+
+    private bool _isServerMode;
+    public bool IsServerMode
+    {
+        get => _isServerMode;
+        set
+        {
+            if (_isServerMode == value) return;
+            _isServerMode = value;
+            OnPropertyChanged();
+        }
+    }
+
+    private string? _notice;
+
+    /// <summary>Something that went wrong; shown until the user closes it.</summary>
+    public string? Notice
+    {
+        get => _notice;
+        set
+        {
+            if (_notice == value) return;
+            _notice = value;
+            OnPropertyChanged();
+        }
+    }
 }

@@ -12,14 +12,14 @@ namespace GithubDownloader.Core.Operations;
 using Asset = GithubDownloader.Core.Operations.RepositoryAsset;
 
 /// <summary>Coordinates downloads, batch installation and history using per-operation dependencies.</summary>
-internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpdate selfUpdate, PackageInstaller packages,
+internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpdate selfUpdate, InstallationContext context,
     RepositoryDownloads downloads, InstallationManager? installations = null)
 {
     private readonly RepositoryDownloads _downloads = downloads;
     private readonly HistoryStore _history = history;
     private readonly WindowsSelfUpdate _selfUpdate = selfUpdate;
-    private readonly PackageInstaller _packages = packages;
-    private readonly InstallationManager _installations = installations ?? new();
+    private readonly PackageInstaller _packages = new(context);
+    private readonly InstallationManager _installations = installations ?? new(context);
     internal async Task<bool> RunBatchAsync(IEnumerable<Repo> repos, Action<string> statusText,
         Action<string> progressText, bool force, bool downloadOnly,
         Func<string, string, IProgress<double>, Task>? downloadFile = null,
@@ -29,6 +29,7 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
         Func<IReadOnlyList<Asset>, Task<bool>>? installDebianAssets = null, CancellationToken cancellationToken = default,
         Func<string, IReadOnlyList<string>, Task<string?>>? selectArchiveExecutable = null, Action<OperationProgress>? operationProgress = null)
     {
+        using IDisposable running = RunningOperations.Begin();
         Repo[] snapshot = WindowsSelfUpdate.OrderRepositories(repos, downloadOnly);
         using HistoryScope batch = _history.Begin(downloadOnly ? HistoryAction.Download
             : force ? HistoryAction.Reinstall : HistoryAction.Update, isBatch: true);
@@ -158,11 +159,11 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
 
     private async Task<bool> InstallDebianAssetsAsync(IReadOnlyList<Asset> assets, Action<string> progressText)
     {
-        InstallationManager installations = new();
         Dictionary<Repo, string> packages = [];
         foreach (Asset asset in assets)
-            packages[asset.Repo] = await installations.ReadDebianPackageNameAsync(asset.TempAssetPath);
-        if (!await _packages.InstallDebsAsync(assets.Select(asset => asset.TempAssetPath).ToList(), progressText)) return false;
+            packages[asset.Repo] = await _installations.ReadDebianPackageNameAsync(asset.TempAssetPath);
+        if (!await _packages.InstallDebsAsync(assets.Select(asset => asset.TempAssetPath).ToList(), progressText,
+            assets.Select(asset => new PendingPackage(asset.Repo.Url, asset.Tag, packages[asset.Repo], "")).ToList())) return false;
         foreach (Asset asset in assets) asset.Repo.InstalledDebianPackage = packages[asset.Repo];
         return true;
     }
@@ -175,6 +176,7 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
         Action<DownloadProgress>? transferProgress = null, CancellationToken cancellationToken = default,
         Func<string, IReadOnlyList<string>, Task<string?>>? selectArchiveExecutable = null, Action<OperationProgress>? operationProgress = null)
     {
+        using IDisposable running = RunningOperations.Begin();
         using HistoryScope operation = _history.Begin(downloadOnly ? HistoryAction.Download
             : force ? HistoryAction.Reinstall : HistoryAction.Update, repo, batchId, batchId: batchId);
         if (respectExclusion && repo.ExcludedFromDownloadAll || !force
@@ -236,6 +238,7 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
         ArchiveAppLauncher? archiveLauncher = null, Action<OperationProgress>? operationProgress = null,
         InstallationManager? installations = null)
     {
+        using IDisposable running = RunningOperations.Begin();
         bool extract = !downloadOnly && asset.Repo.AutoExtract && ArchiveExtractor.IsSupportedArchive(asset.TempAssetPath);
         bool install = !downloadOnly && PackageInstaller.IsInstallerAsset(asset.TempAssetPath);
         InstallationKind? newKind = !downloadOnly && asset.LocalSourcePath is null

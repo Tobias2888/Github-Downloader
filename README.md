@@ -6,11 +6,11 @@ Track GitHub releases, download assets, and keep applications up to date through
 
 ## Documentation
 
-- [Installation](docs/installation.md) — platform setup, [building from source](docs/installation.md#building-from-source), and web service configuration.
+- [Installation](docs/installation.md) — platform setup, [switching from older packages](docs/installation.md#switching-from-the-older-packages), web UI, [server mode](docs/installation.md#server-mode) and [building from source](docs/installation.md#building-from-source).
 - [Usage guide](docs/usage.md) — repositories, asset rules, installation behavior, and settings.
 - [CLI reference](docs/cli.md) — command examples.
 
-Repositories must publish **GitHub Releases with attached assets**. Run only one interface at a time per user: all three share configuration and cache files.
+Repositories must publish **GitHub Releases with attached assets**. The desktop app, `ghd` and the web UI can be used at the same time and always show the same state.
 
 ## License
 

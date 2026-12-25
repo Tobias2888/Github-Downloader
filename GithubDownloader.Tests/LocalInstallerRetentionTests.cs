@@ -130,7 +130,7 @@ public sealed class LocalInstallerRetentionTests : IDisposable
         }
         LocalApp app = Assert.Single(LocalApps.Store.Read());
         LocalInstallerVersion older = app.AvailableInstallerVersions.Last();
-        LocalAppManager manager = new();
+        LocalAppManager manager = new(InstallationContext.Terminal);
         Assert.True(await manager.InstallVersionAsync(app, older, _ => { }, _ => { }));
         LocalApp rolledBack = Assert.Single(LocalApps.Store.Read());
         Assert.Equal(app.Id, rolledBack.Id);
@@ -160,7 +160,7 @@ public sealed class LocalInstallerRetentionTests : IDisposable
         Assert.True(await LocalFileInstaller.InstallAsync(first, _ => { }, _ => { }, destination, null, Cache, 2));
         LocalApp original = Assert.Single(LocalApps.Store.Read());
         LocalApp unrelated = SaveLegacyApp("unrelated", installed: true);
-        LocalAppManager manager = new();
+        LocalAppManager manager = new(InstallationContext.Terminal);
         Assert.True(await manager.InstallNewArchiveVersionAsync(original, second, _ => { }, _ => { }));
         Assert.Equal(2, LocalApps.Store.Read().Count);
         Assert.Contains(LocalApps.Store.Read(), app => app.Id == unrelated.Id && app.IsInstalled);
@@ -211,7 +211,7 @@ public sealed class LocalInstallerRetentionTests : IDisposable
         LocalApp imported = Assert.Single(LocalApps.Store.Read());
         Assert.False(imported.IsInstalled);
         Assert.Empty(imported.ExtractionDirectory);
-        LocalAppManager manager = new();
+        LocalAppManager manager = new(InstallationContext.Terminal);
         LocalInstallerVersion selected = chooseVersion ? imported.AvailableInstallerVersions.Last()
             : imported.AvailableInstallerVersions.First();
         if (chooseVersion)
@@ -237,7 +237,7 @@ public sealed class LocalInstallerRetentionTests : IDisposable
     {
         LocalApp app = SaveLegacyApp("example", installed: true);
         Assert.False(app.CanChooseInstallerVersion);
-        LocalAppManager manager = new();
+        LocalAppManager manager = new(InstallationContext.Terminal);
         LocalInstallerVersion unknown = new(Path.Combine(_root, "outside.msi"), DateTimeOffset.UtcNow);
         await Assert.ThrowsAsync<IOException>(() => manager.InstallVersionAsync(app, unknown, _ => { }, _ => { }));
         File.Delete(app.InstallerPath);

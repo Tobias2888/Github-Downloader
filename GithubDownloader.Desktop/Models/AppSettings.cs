@@ -1,11 +1,9 @@
-using GithubDownloader.Core.Repositories;
-using GithubDownloader.Core.LocalApplications;
 using GithubDownloader.Core.Configuration;
 using System;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Avalonia.Controls;
-using FileLib;
 using GithubDownloader.Core;
 using LoggerLib;
 
@@ -16,40 +14,38 @@ public class AppSettings
     private static string _appSettingsFilePath = Path.Join(FileManager.AppdataPath, "appsettings.json");
     
     public WindowState WindowState { get; set; } = WindowState.Maximized;
-    public bool AutoCheckForUpdates { get; set; } = true;
-    public const int DefaultCheckForUpdatesInterval = 5;
-    public int CheckForUpdatesInterval { get; set; } = DefaultCheckForUpdatesInterval;
-    public string GlobalDownloadPath { get; set; } = DirectoryHelper.GetUserDirPath();
-    public string DefaultAssetRule { get; set; } = AssetSelection.GetDefaultRule();
-    public int? LocalInstallerVersionsToKeep { get; set; } = LocalInstallerRetention.DefaultVersionsToKeep;
     public NotificationSettings Notifications { get; set; } = new();
-    private int _logsToKeep = 30;
-    public int LogsToKeep
-    {
-        get => _logsToKeep;
-        set => _logsToKeep = value == -1 || value >= 1 ? value : -1;
-    }
+
+    /// <summary>The settings all interfaces share; stored in their own file.</summary>
+    [JsonIgnore]
+    public SharedSettings Shared { get; set; } = new();
     
     public static AppSettings Load(bool writeLogs = true)
     {
         if (writeLogs) Logger.LogI("Loading application settings");
         try
         {
+            // Before anything can save this file without the shared settings that older versions kept in it.
+            SharedSettings shared = SharedSettings.Load();
             if (File.Exists(_appSettingsFilePath))
             {
                 string jsonString = File.ReadAllText(_appSettingsFilePath);
-                AppSettings settings = JsonSerializer.Deserialize<AppSettings>(jsonString) ?? new();
-                settings.DefaultAssetRule ??= AssetSelection.GetDefaultRule();
+                AppSettings settings;
+                try { settings = JsonSerializer.Deserialize<AppSettings>(jsonString) ?? new(); }
+                catch (JsonException exception)
+                {
+                    // An import can bring any file; the window state and notifications are not worth not starting.
+                    if (writeLogs) Logger.LogW($"The desktop settings are damaged; using the defaults ({exception.Message})");
+                    settings = new();
+                }
                 settings.Notifications ??= new();
-                // A timer interval of zero or less is invalid; the settings UI and import never allow it.
-                if (settings.CheckForUpdatesInterval <= 0) settings.CheckForUpdatesInterval = DefaultCheckForUpdatesInterval;
-                if (settings.LocalInstallerVersionsToKeep < 0) settings.LocalInstallerVersionsToKeep = LocalInstallerRetention.DefaultVersionsToKeep;
+                settings.Shared = shared;
                 if (writeLogs) Logger.LogI("Application settings loaded");
                 return settings;
             }
 
             if (writeLogs) Logger.LogI("Using default application settings");
-            return new();
+            return new() { Shared = shared };
         }
         catch (Exception exception)
         {

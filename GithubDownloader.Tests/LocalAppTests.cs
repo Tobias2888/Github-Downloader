@@ -47,11 +47,11 @@ public sealed class LocalAppTests : IDisposable
         if (!OperatingSystem.IsLinux())
         {
             Assert.False(reinstalled.CanUninstall);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => new LocalAppManager().UninstallAsync(reinstalled, _ => { }, _ => { }));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => new LocalAppManager(InstallationContext.Terminal).UninstallAsync(reinstalled, _ => { }, _ => { }));
             Assert.Equal("original content", await File.ReadAllTextAsync(Path.Combine(destination, "app.txt")));
             return;
         }
-        Assert.True(await new LocalAppManager().UninstallAsync(reinstalled, _ => { }, _ => { }));
+        Assert.True(await new LocalAppManager(InstallationContext.Terminal).UninstallAsync(reinstalled, _ => { }, _ => { }));
         Assert.True(File.Exists(app.InstallerPath));
         LocalApp uninstalled = Assert.Single(new LocalAppStore(AppsPath).Read());
         Assert.False(uninstalled.IsInstalled);
@@ -158,7 +158,7 @@ public sealed class LocalAppTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(destination, "changed.txt"), "user changes");
         await File.WriteAllTextAsync(Path.Combine(destination, "settings.json"), "user settings");
         Assert.False(app.CanUninstall);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => new LocalAppManager().UninstallAsync(app, _ => { }, _ => { }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new LocalAppManager(InstallationContext.Terminal).UninstallAsync(app, _ => { }, _ => { }));
         Assert.True(File.Exists(Path.Combine(destination, "app.txt")));
         Assert.Equal("user changes", await File.ReadAllTextAsync(Path.Combine(destination, "changed.txt")));
         Assert.Equal("user settings", await File.ReadAllTextAsync(Path.Combine(destination, "settings.json")));
@@ -185,7 +185,7 @@ public sealed class LocalAppTests : IDisposable
         LocalApp app = Assert.Single(LocalApps.Store.Read());
         Assert.Equal("app-v2.zip", app.FileName);
         Assert.Null(app.OwnedFiles);
-        Assert.True(await new LocalAppManager().UninstallAsync(app, _ => { }, _ => { }));
+        Assert.True(await new LocalAppManager(InstallationContext.Terminal).UninstallAsync(app, _ => { }, _ => { }));
         Assert.False(File.Exists(Path.Combine(destination, "app.txt")));
     }
 
@@ -203,7 +203,7 @@ public sealed class LocalAppTests : IDisposable
             OwnedFiles = new() { ["app.txt"] = LocalAppManager.FileHash(file), ["../outside.txt"] = new string('A', 64) }
         };
         LocalApps.Store.Save(app);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => new LocalAppManager().UninstallAsync(app, _ => { }, _ => { }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new LocalAppManager(InstallationContext.Terminal).UninstallAsync(app, _ => { }, _ => { }));
         Assert.Equal("keep", await File.ReadAllTextAsync(file));
         Assert.Single(LocalApps.Store.Read());
         if (OperatingSystem.IsWindows()) return;
@@ -212,7 +212,7 @@ public sealed class LocalAppTests : IDisposable
         File.Delete(file);
         File.CreateSymbolicLink(file, outside);
         app = app with { OwnedFiles = new() { ["app.txt"] = LocalAppManager.FileHash(outside) } };
-        await Assert.ThrowsAsync<InvalidOperationException>(() => new LocalAppManager().UninstallAsync(app, _ => { }, _ => { }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new LocalAppManager(InstallationContext.Terminal).UninstallAsync(app, _ => { }, _ => { }));
         Assert.Equal("outside", await File.ReadAllTextAsync(outside));
     }
 

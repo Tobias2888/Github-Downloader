@@ -1,23 +1,35 @@
 using GithubDownloader.Core.Configuration;
 using System.Diagnostics;
-using GithubDownloader.Core.Enums;
 using GithubDownloader.Core.Models;
 
 namespace GithubDownloader.Core.Installation;
 
+/// <summary>
+/// Updates the Windows app with its own installer. Runs in the daemon, which ends last: the installer waits for the
+/// process that started it, and the daemon waits for its clients.
+/// </summary>
 public sealed class WindowsSelfUpdate
 {
+    private const string DesktopProgram = "Github-Downloader.exe";
+    private const string DaemonProgram = "ghd-daemon.exe";
     private static readonly string StagingRoot = Path.Combine(FileManager.AppdataPath, "self-update");
 
     public bool ShutdownRequested { get; private set; }
 
     internal static bool IsSelfUpdate(Repo repo) => ShouldHandle(repo, OperatingSystem.IsWindows(),
-        UpdateManager.CurPlatform, Environment.ProcessPath);
+        Environment.ProcessPath);
 
-    internal static bool ShouldHandle(Repo repo, bool windows, Platform platform, string? processPath)
-        => windows && platform == Platform.Avalonia
-            && string.Equals(Path.GetFileName(processPath), "Github-Downloader.exe", StringComparison.OrdinalIgnoreCase)
-            && IsOwnInstaller(repo);
+    internal static bool ShouldHandle(Repo repo, bool windows, string? processPath)
+        => windows && FindInstallation(processPath) is not null && IsOwnInstaller(repo);
+
+    /// <summary>The folder with the desktop app that this daemon belongs to, or null if it was not installed by the installer.</summary>
+    internal static string? FindInstallation(string? processPath)
+    {
+        if (!string.Equals(Path.GetFileName(processPath), DaemonProgram, StringComparison.OrdinalIgnoreCase)) return null;
+        string directory = Path.GetDirectoryName(processPath)!;
+        return new[] { directory, Path.GetDirectoryName(directory) }
+            .FirstOrDefault(folder => folder is not null && File.Exists(Path.Combine(folder, DesktopProgram)));
+    }
 
     internal static bool IsOwnInstaller(Repo repo)
         => repo.Name.Equals("Tobias2888/Github-Downloader", StringComparison.OrdinalIgnoreCase)
@@ -49,7 +61,7 @@ public sealed class WindowsSelfUpdate
                 FileName = stagedInstaller,
                 UseShellExecute = true,
                 // NSIS requires /D to be last and its path to be unquoted, even with spaces.
-                Arguments = $"/UPDATEPID={processId} /D={Path.GetDirectoryName(processPath)}"
+                Arguments = $"/UPDATEPID={processId} /D={FindInstallation(processPath)}"
             };
             start(info);
             ShutdownRequested = true;
@@ -74,9 +86,7 @@ public sealed class WindowsSelfUpdate
 
     public static void Initialize(IEnumerable<Repo> repositories)
     {
-        if (!OperatingSystem.IsWindows() || UpdateManager.CurPlatform != Platform.Avalonia
-            || !string.Equals(Path.GetFileName(Environment.ProcessPath), "Github-Downloader.exe", StringComparison.OrdinalIgnoreCase))
-            return;
+        if (!OperatingSystem.IsWindows() || FindInstallation(Environment.ProcessPath) is null) return;
 
         ReconcileInstalledVersions(repositories, AppInfo.Version);
         if (!Directory.Exists(StagingRoot)) return;

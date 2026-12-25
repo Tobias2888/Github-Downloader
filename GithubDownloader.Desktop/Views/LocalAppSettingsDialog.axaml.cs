@@ -1,9 +1,11 @@
-using GithubDownloader.Core.LocalApplications;
+using GithubDownloader.Core.Contracts;
 using GithubDownloader.Core.Models;
 using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
+using System.Threading.Tasks;
+using GithubDownloader.Desktop.Services;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
@@ -12,8 +14,7 @@ namespace GithubDownloader.Desktop.Views;
 
 public partial class LocalAppSettingsDialog : Window
 {
-    private readonly LocalApp _app;
-    private readonly LocalAppManager _manager = new();
+    private LocalApp _app;
 
     public LocalAppSettingsDialog() : this(new LocalApp
     {
@@ -28,14 +29,15 @@ public partial class LocalAppSettingsDialog : Window
         AppTitle.Text = app.Name + " settings";
     }
 
-    private App ApplicationInstance => (App)Avalonia.Application.Current!;
+    private Task ChangeAsync(UpdateLocalAppRequest request) =>
+        ((App)Avalonia.Application.Current!).Session.Client.UpdateLocalAppAsync(_app.Id, request);
 
     private async void Arguments_OnClick(object? sender, RoutedEventArgs e)
     {
         DesktopEntryArgumentsDialog dialog = new(_app.DesktopEntryArguments, async arguments =>
         {
-            if (ApplicationInstance.DownloadStatusViewModel.IsUpdating) throw new InvalidOperationException("Wait for the current operation to finish.");
-            await _manager.SetDesktopEntryArgumentsAsync(_app, arguments, _ => { });
+            await ChangeAsync(new UpdateLocalAppRequest(DesktopEntryArguments: arguments));
+            _app = _app with { DesktopEntryArguments = arguments };
         });
         await dialog.ShowDialog(this);
     }
@@ -44,8 +46,8 @@ public partial class LocalAppSettingsDialog : Window
     {
         DesktopEntryNameDialog dialog = new(_app.DesktopEntryName, async name =>
         {
-            if (ApplicationInstance.DownloadStatusViewModel.IsUpdating) throw new InvalidOperationException("Wait for the current operation to finish.");
-            await _manager.SetDesktopEntryNameAsync(_app, name, _ => { });
+            await ChangeAsync(new UpdateLocalAppRequest(DesktopEntryName: name));
+            _app = _app with { DesktopEntryName = name };
         });
         await dialog.ShowDialog(this);
     }
@@ -65,20 +67,10 @@ public partial class LocalAppSettingsDialog : Window
             });
             if (files.Count == 0) return;
             string path = files[0].TryGetLocalPath() ?? throw new IOException("Choose an icon stored on this computer.");
-            if (ApplicationInstance.DownloadStatusViewModel.IsUpdating)
-            {
-                ShowStatus("Wait for the current operation to finish, then choose the icon again.", success: false);
-                return;
-            }
-            // RunAsync reports failures in the status window and returns false instead of throwing.
-            bool updated = await ApplicationInstance.DownloadStatusViewModel.RunAsync(async () =>
-            {
-                await _manager.SetArchiveIconAsync(_app, path, ApplicationInstance.DownloadStatusViewModel.LogProgress);
-                return true;
-            }, "Change archive app icon");
-            ShowStatus(updated ? "Icon updated." : "Could not change the archive app icon. See the operation status for details.", updated);
+            await ChangeAsync(new UpdateLocalAppRequest(IconPath: path));
+            ShowStatus("Icon updated.", success: true);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException || DaemonSession.IsExpected(exception))
         {
             ShowStatus($"Could not change the archive app icon: {exception.Message}", success: false);
         }

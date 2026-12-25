@@ -12,7 +12,7 @@ namespace GithubDownloader.Core.Installation;
 using Asset = GithubDownloader.Core.Operations.RepositoryAsset;
 
 /// <summary>Runs native installers using authorization captured at the start of an operation.</summary>
-internal sealed class PackageInstaller(Platform platform, string? rootPassword)
+internal sealed class PackageInstaller(InstallationContext context)
 {
     internal static bool IsInstallerAsset(string name) =>
         IsInstallerAsset(name, OperatingSystem.IsLinux(), InstallationManager.CanInstallDebianPackages, InstallationManager.CanInstallArchPackages);
@@ -25,17 +25,18 @@ internal sealed class PackageInstaller(Platform platform, string? rootPassword)
             || extension is ".exe" or ".msi";
     }
 
-    private readonly Platform _platform = platform;
-    private readonly string? _rootPassword = rootPassword;
+    private readonly InstallationContext _context = context;
+    private readonly Platform _platform = context.Platform;
+    private readonly string? _rootPassword = context.RootPassword;
     internal async Task<bool> InstallAssetAsync(Asset asset, Action<string> progressText)
     {
         if (InstallationManager.CanInstallArchPackages && InstallationManager.IsArchPackageFile(asset.TempAssetPath))
             return await InstallArchAssetAsync(asset, progressText);
         if (OperatingSystem.IsLinux() && asset.TempAssetPath.EndsWith(".deb", StringComparison.OrdinalIgnoreCase))
         {
-            InstallationManager installations = new();
+            InstallationManager installations = new(_context);
             string package = await installations.ReadDebianPackageNameAsync(asset.TempAssetPath);
-            if (!await InstallDebsAsync([asset.TempAssetPath], progressText)) return false;
+            if (!await InstallDebsAsync([asset.TempAssetPath], progressText, [new(asset.Repo.Url, asset.Tag, package, "")])) return false;
             asset.Repo.InstalledDebianPackage = package;
             return true;
         }
@@ -173,7 +174,8 @@ internal sealed class PackageInstaller(Platform platform, string? rootPassword)
         File.WriteAllText(desktopFilePath, desktopFile);
     }
 
-    internal async Task<bool> InstallDebsAsync(List<string> debPaths, Action<string> progressText)
+    internal async Task<bool> InstallDebsAsync(List<string> debPaths, Action<string> progressText,
+        IReadOnlyList<PendingPackage>? packagesToRecord = null)
     {
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
@@ -194,7 +196,7 @@ internal sealed class PackageInstaller(Platform platform, string? rootPassword)
         foreach (string argument in new[] { "install", "-y", "--allow-downgrades", "--reinstall", "--" })
             start.ArgumentList.Add(argument);
         foreach (string package in packages) start.ArgumentList.Add(package);
-        int exitCode = await RunPackageInstallCommandAsync(start, progressText);
+        int exitCode = await RunPackageInstallCommandAsync(start, progressText, packagesToRecord);
 
         if (exitCode == 0)
         {
@@ -236,22 +238,22 @@ internal sealed class PackageInstaller(Platform platform, string? rootPassword)
     internal async Task<bool> InstallArchAssetAsync(Asset asset, Action<string> progressText,
         InstallationManager? installations = null, Func<ProcessStartInfo, Action<string>, Task<int>>? run = null)
     {
-        installations ??= new();
+        installations ??= new(_context);
         string package = await installations.ReadArchPackageNameAsync(asset.TempAssetPath);
-        if (!await InstallArchPackageAsync(asset.TempAssetPath, progressText, run)) return false;
+        if (!await InstallArchPackageAsync(asset.TempAssetPath, progressText, run, [new(asset.Repo.Url, asset.Tag, "", package)])) return false;
         asset.Repo.InstalledArchPackage = package;
         return true;
     }
 
     internal async Task<bool> InstallArchPackageAsync(string path, Action<string> progressText,
-        Func<ProcessStartInfo, Action<string>, Task<int>>? run = null)
+        Func<ProcessStartInfo, Action<string>, Task<int>>? run = null, IReadOnlyList<PendingPackage>? packagesToRecord = null)
     {
         _ = Logger.LogI("Installing Arch package");
         progressText("Installing Arch package...");
         ProcessStartInfo start = CreatePackageInstallStartInfo(InstallationManager.ArchInstallerPath);
         foreach (string argument in new[] { "-U", "--noconfirm", "--", Path.GetFullPath(path) })
             start.ArgumentList.Add(argument);
-        int exitCode = await (run ?? RunPackageInstallCommandAsync)(start, progressText);
+        int exitCode = run is null ? await RunPackageInstallCommandAsync(start, progressText, packagesToRecord) : await run(start, progressText);
         if (exitCode == 0)
         {
             _ = Logger.LogI("Installation complete");
@@ -262,7 +264,27 @@ internal sealed class PackageInstaller(Platform platform, string? rootPassword)
         return false;
     }
 
-    internal async Task<int> RunPackageInstallCommandAsync(ProcessStartInfo start, Action<string> progressText)
+    /// <param name="packagesToRecord">What to record as installed if the daemon ends before the package manager does.</param>
+    internal async Task<int> RunPackageInstallCommandAsync(ProcessStartInfo start, Action<string> progressText,
+        IReadOnlyList<PendingPackage>? packagesToRecord = null)
+    {
+        if (!SystemUnits.Enabled) return await RunPackageCommandAsync(start, progressText);
+
+        string unit = SystemUnits.NewName();
+        if (packagesToRecord is not null) PendingInstallation.Save(unit, packagesToRecord);
+        try
+        {
+            Task<int> command = RunPackageCommandAsync(SystemUnits.Wrap(start, unit), progressText);
+            await SystemUnits.FollowOutputAsync(unit, command, line => ReportOutput(line, progressText, isStandardError: false));
+            return await command;
+        }
+        finally
+        {
+            if (packagesToRecord is not null) PendingInstallation.Clear();
+        }
+    }
+
+    private async Task<int> RunPackageCommandAsync(ProcessStartInfo start, Action<string> progressText)
     {
         using Process process = new() { StartInfo = start };
         process.Start();
@@ -295,13 +317,18 @@ internal sealed class PackageInstaller(Platform platform, string? rootPassword)
     {
         while (await reader.ReadLineAsync() is string line)
         {
-            LogLevel level = ClassifyOutput(line, isStandardError);
-            string message = $"Package manager: {line}";
-            if (level == LogLevel.Error) await Logger.LogE(message);
-            else if (level == LogLevel.Warning) await Logger.LogW(message);
-            else await Logger.LogI(message);
-            progressText(line);
+            ReportOutput(line, progressText, isStandardError);
         }
+    }
+
+    private static void ReportOutput(string line, Action<string> progressText, bool isStandardError)
+    {
+        LogLevel level = ClassifyOutput(line, isStandardError);
+        string message = $"Package manager: {line}";
+        if (level == LogLevel.Error) _ = Logger.LogE(message);
+        else if (level == LogLevel.Warning) _ = Logger.LogW(message);
+        else _ = Logger.LogI(message);
+        progressText(line);
     }
 
     private async Task<bool> InstallExeAsync(List<string> exePaths, Action<string> progressText)

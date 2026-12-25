@@ -19,18 +19,18 @@ public static class LocalFileInstaller
             .Concat(ArchiveExtractor.SupportedExtensions).ToArray());
 
     public static Task<bool> InstallAsync(string path, Action<string> status, Action<string> progress,
-        string? extractionDirectory = null, Action<OperationProgress>? operationProgress = null) =>
-        InstallAsync(path, status, progress, extractionDirectory, null, FileManager.CachePath, LocalInstallerRetention.LoadLimit(), operationProgress: operationProgress);
+        InstallationContext installation, string? extractionDirectory = null, Action<OperationProgress>? operationProgress = null) =>
+        InstallAsync(path, status, progress, extractionDirectory, null, FileManager.CachePath, LocalInstallerRetention.LoadLimit(), operationProgress: operationProgress, installation: installation);
 
     public static Task<bool> InstallAsync(string path, Action<string> status, Action<string> progress,
-        string? extractionDirectory, Func<string, IReadOnlyList<string>, Task<string?>> selectExecutable, Action<OperationProgress>? operationProgress = null) =>
+        InstallationContext installation, string? extractionDirectory, Func<string, IReadOnlyList<string>, Task<string?>> selectExecutable, Action<OperationProgress>? operationProgress = null) =>
         InstallAsync(path, status, progress, extractionDirectory, null, FileManager.CachePath,
-            LocalInstallerRetention.LoadLimit(), selectExecutable, operationProgress: operationProgress);
+            LocalInstallerRetention.LoadLimit(), selectExecutable, operationProgress: operationProgress, installation: installation);
 
     internal static async Task<bool> InstallAsync(string path, Action<string> status, Action<string> progress,
         string? extractionDirectory, Func<RepositoryAsset, Task<bool>>? installer, string cachePath, int? versionsToKeep = LocalInstallerRetention.DefaultVersionsToKeep,
         Func<string, IReadOnlyList<string>, Task<string?>>? selectExecutable = null, ArchiveAppLauncher? launcher = null,
-        string? existingAppId = null, Action<OperationProgress>? operationProgress = null)
+        string? existingAppId = null, Action<OperationProgress>? operationProgress = null, InstallationContext? installation = null)
     {
         if (versionsToKeep < 0) throw new ArgumentOutOfRangeException(nameof(versionsToKeep));
         string source = Path.GetFullPath(path);
@@ -96,7 +96,7 @@ public static class LocalFileInstaller
                 Directory.CreateDirectory(savedDirectory);
                 await Task.Run(() => File.Copy(source, savedPath));
             }
-            bool success = await UpdateManager.ApplyAssetAsync(asset, status, progress, false, installer, operationProgress: operationProgress);
+            bool success = await UpdateManager.ApplyAssetAsync(asset, status, progress, false, installer, operationProgress: operationProgress, installation: installation);
             if (!success) return false;
             // Package identity stays stable when a Debian installer filename changes between versions.
             if (existingAppId is null && kind == LocalAppKind.Debian && local.InstalledDebianPackage.Length > 0) id = "deb:" + local.InstalledDebianPackage;

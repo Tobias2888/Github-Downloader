@@ -30,21 +30,24 @@ public sealed class WindowsSelfUpdateTests : IDisposable
     }
 
     [Fact]
-    public void HandoffOnlyAppliesToTheWindowsDesktopAndItsOwnSetupAsset()
+    public void HandoffOnlyAppliesToTheInstalledWindowsDaemonAndItsOwnSetupAsset()
     {
         Repo repo = OwnRepository();
-        string executable = Path.Combine(_root, "Github-Downloader.exe");
-        Assert.True(WindowsSelfUpdate.ShouldHandle(repo, true, Platform.Avalonia, executable));
-        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, false, Platform.Avalonia, executable));
-        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, Platform.Terminal, executable));
-        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, Platform.Avalonia, Path.Combine(_root, "ghd.exe")));
+        string executable = Path.Combine(_root, "daemon", "ghd-daemon.exe");
+        // A daemon without the desktop app next to it did not come from the installer.
+        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, executable));
+        File.WriteAllText(Path.Combine(_root, "Github-Downloader.exe"), "");
+        Assert.True(WindowsSelfUpdate.ShouldHandle(repo, true, Path.Combine(_root, "ghd-daemon.exe")));
+        Assert.True(WindowsSelfUpdate.ShouldHandle(repo, true, executable));
+        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, false, executable));
+        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, Path.Combine(_root, "ghd.exe")));
         repo.Name = "someone-else/Github-Downloader";
-        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, Platform.Avalonia, executable));
+        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, executable));
         repo.Name = "Tobias2888/Github-Downloader";
         repo.Url = "https://example.com/repos/Tobias2888/Github-Downloader/releases/latest";
-        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, Platform.Avalonia, executable));
+        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, executable));
         repo = OwnRepository("github-downloader.zip");
-        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, Platform.Avalonia, executable));
+        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, executable));
     }
 
     [Fact]
@@ -54,7 +57,10 @@ public sealed class WindowsSelfUpdateTests : IDisposable
         Directory.CreateDirectory(cache);
         string downloaded = Path.Combine(cache, "Github-Downloader-Setup-x64-4.0.0.exe");
         File.WriteAllText(downloaded, "installer payload");
-        string executable = Path.Combine(_root, "Program Files", "Github-Downloader", "Github-Downloader.exe");
+        string installation = Path.Combine(_root, "Program Files", "Github-Downloader");
+        Directory.CreateDirectory(installation);
+        File.WriteAllText(Path.Combine(installation, "Github-Downloader.exe"), "");
+        string executable = Path.Combine(installation, "daemon", "ghd-daemon.exe");
         WindowsSelfUpdate updater = new();
         ProcessStartInfo? started = null;
 
@@ -67,7 +73,7 @@ public sealed class WindowsSelfUpdateTests : IDisposable
         Assert.True(updater.ShutdownRequested);
         Assert.NotNull(started);
         Assert.True(started.UseShellExecute);
-        Assert.Equal($"/UPDATEPID=12345 /D={Path.GetDirectoryName(executable)}", started.Arguments);
+        Assert.Equal($"/UPDATEPID=12345 /D={installation}", started.Arguments);
         Directory.Delete(cache, recursive: true);
         Assert.Equal("installer payload", File.ReadAllText(started.FileName));
     }
@@ -78,7 +84,8 @@ public sealed class WindowsSelfUpdateTests : IDisposable
         string downloaded = Path.Combine(_root, "setup.exe");
         File.WriteAllText(downloaded, "installer payload");
         string staging = Path.Combine(_root, "staging");
-        string executable = Path.Combine(_root, "Github-Downloader.exe");
+        File.WriteAllText(Path.Combine(_root, "Github-Downloader.exe"), "");
+        string executable = Path.Combine(_root, "ghd-daemon.exe");
         WindowsSelfUpdate updater = new();
 
         Assert.Throws<Win32Exception>(() => updater.Launch(downloaded, executable, 12345,

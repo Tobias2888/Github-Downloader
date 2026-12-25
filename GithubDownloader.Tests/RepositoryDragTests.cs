@@ -1,3 +1,4 @@
+using GithubDownloader.Core.Installation;
 using System.Collections.ObjectModel;
 using System.Text.Json;
 using Avalonia;
@@ -56,7 +57,6 @@ public sealed class HeadlessTestApp : App
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         MainViewModel.AppSettings = new();
-        UpdateManager.Repos = [];
     }
 }
 
@@ -77,8 +77,9 @@ public sealed class RepositoryDragTests
             ObservableCollection<Repo> repos = NewRepos(4);
             Repo dragged = repos[from];
             int moves = 0;
-            repos.CollectionChanged += (_, _) => moves++;
             (Window window, HomeView home) = ShowHome(repos);
+            repos = ((App)Application.Current!).Session.Repos;
+            repos.CollectionChanged += (_, _) => moves++;
             try
             {
                 RepoEntryControl[] rows = Rows(home);
@@ -137,6 +138,7 @@ public sealed class RepositoryDragTests
             ObservableCollection<Repo> repos = NewRepos(4);
             Repo[] original = repos.ToArray();
             (Window window, HomeView home) = ShowHome(repos);
+            repos = ((App)Application.Current!).Session.Repos;
             try
             {
                 RepoEntryControl[] rows = Rows(home);
@@ -173,12 +175,13 @@ public sealed class RepositoryDragTests
             Repo dragged = repos[0];
             string path = Path.Combine(Path.GetTempPath(), "ghd-order-" + Guid.NewGuid().ToString("N") + ".json");
             int saves = 0;
+            (Window window, HomeView home) = ShowHome(repos);
+            repos = ((App)Application.Current!).Session.Repos;
             repos.CollectionChanged += (_, _) =>
             {
                 File.WriteAllText(path, JsonSerializer.Serialize(repos));
                 saves++;
             };
-            (Window window, HomeView home) = ShowHome(repos);
             try
             {
                 RepoEntryControl row = Rows(home)[0];
@@ -219,7 +222,7 @@ public sealed class RepositoryDragTests
                 if (!message.StartsWith("Downloading owner/", StringComparison.Ordinal)) return;
                 downloads.Add(message);
                 if (message == $"Downloading {first.Name}") repos.Move(0, 1);
-            }, _ => { });
+            }, _ => { }, InstallationContext.Terminal);
 
             // These fixtures have no asset URLs; failure must come from missing assets,
             // rather than a collection mutation stopping the remaining repositories.
@@ -238,7 +241,8 @@ public sealed class RepositoryDragTests
 
     private static (Window Window, HomeView Home) ShowHome(ObservableCollection<Repo> repos)
     {
-        UpdateManager.Repos = repos;
+        ((App)Application.Current!).Session.Repos.Clear();
+        foreach (Repo repo in repos) ((App)Application.Current!).Session.Repos.Add(repo);
         HomeView home = new();
         Window window = new() { Width = 1400, Height = 780, Content = home };
         window.Show();

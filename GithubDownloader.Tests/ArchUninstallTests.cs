@@ -80,7 +80,7 @@ public sealed class ArchUninstallTests : IDisposable
             Assert.False(start.UseShellExecute);
             return new(exitCode, "private output");
         });
-        Assert.Contains("actual-package", manager.GetUninstallDescription(repo));
+        Assert.Contains("actual-package", InstallationManager.GetUninstallDescription(repo));
         Assert.Equal(exitCode == 0, await manager.UninstallAsync(repo, _ => { }, _ => { }));
         Assert.Equal(exitCode == 0 ? "" : "actual-package", repo.InstalledArchPackage);
         Assert.Equal(exitCode == 0 ? "" : "v1", repo.CurrentInstallTag);
