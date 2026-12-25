@@ -306,7 +306,7 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
         {
             string action = extract ? "Extraction" : install ? "Installation" : "Saving downloaded file";
             _ = Logger.LogE($"{action} failed ({exception.GetType().Name})");
-            progressText(IsDeclinedPrompt(exception) ? "Not installed: the administrator prompt was declined."
+            progressText(IsDeclinedPrompt(exception) ? "Installation failed: the administrator prompt was declined."
                 : $"{action} failed ({exception.GetType().Name})");
             history.Finish(HistoryStatus.Failed, extract ? HistoryOutcome.ExtractionFailed
                 : install ? HistoryOutcome.InstallFailed : HistoryOutcome.SaveFailed);

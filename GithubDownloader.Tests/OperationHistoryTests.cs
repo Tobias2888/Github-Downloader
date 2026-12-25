@@ -378,7 +378,7 @@ public sealed class OperationHistoryTests : IDisposable
     }
 
     [Theory]
-    [InlineData(1223, "Not installed: the administrator prompt was declined.")]
+    [InlineData(1223, "Installation failed: the administrator prompt was declined.")]
     [InlineData(2, "Installation failed (Win32Exception)")]
     public async Task ADeclinedAdministratorPromptIsNamed(int error, string expected)
     {

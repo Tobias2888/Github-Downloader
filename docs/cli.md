@@ -33,6 +33,8 @@ ghd daemon logs --job 3f2a9c01    # everything one operation did
 
 Updates and installs are queued one after another. Ctrl+C cancels the operation of the command; a package that is already being installed is finished first. If sudo needs your password, `ghd` asks for it before the operation starts.
 
+Outside server mode, `sudo` is not needed: `sudo ghd` works like `ghd`, as you and with your repositories.
+
 In server mode the service runs as root, so use `sudo ghd` or the web UI. The web UI uses plain HTTP: put it behind a reverse proxy with HTTPS if others can read your network traffic.
 
 ## Crash reports

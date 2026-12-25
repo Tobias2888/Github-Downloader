@@ -13,6 +13,10 @@ RequestExecutionLevel admin
 !include "MUI2.nsh"
 !include "windows-self-update.nsh"
 
+!define MUI_ICON "../GithubDownloader.Desktop/icon.ico"
+!define MUI_UNICON "../GithubDownloader.Desktop/icon.ico"
+; 164 x 314 pixels, beside the text of the finish page
+!define MUI_WELCOMEFINISHPAGE_BITMAP "installer-side.bmp"
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipSelfUpdateDirectory
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -53,6 +57,7 @@ Section "Install"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayName" "${APPNAME}"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "UninstallString" "$INSTDIR\Uninstall.exe"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayIcon" "$INSTDIR\${EXE}"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "Publisher" "${COMPANY}"
 
 SectionEnd

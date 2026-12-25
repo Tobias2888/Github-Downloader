@@ -1,5 +1,6 @@
 using Avalonia;
 using System;
+using GithubDownloader.Client;
 using GithubDownloader.Desktop.Services;
 using LoggerLib;
 
@@ -15,6 +16,8 @@ class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (!SudoRerun.Run(args)) return 1;
+
         bool showWindow = ShouldShowWindow(args);
         using DesktopActivationService activation = DesktopActivationService.ForCurrentUser(showWindow);
         if (!activation.IsPrimaryInstance)

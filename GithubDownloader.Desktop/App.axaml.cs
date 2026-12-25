@@ -391,22 +391,24 @@ public partial class App : Application
     internal static bool HasAvailableUpdates(IEnumerable<Repo> repositories) =>
         repositories.Any(repo => repo.HasRelease && !repo.IsUpToDate);
     
+    // Windows' taskbar is light by default, where the light icon alone cannot be seen; "tile" has a dark background.
+    private static WindowIcon LoadTrayIcon(bool hasUpdates) => new(new Bitmap(AssetLoader.Open(new(Path.Join(ResPath,
+        "icon" + (hasUpdates ? "_update" : "") + (OperatingSystem.IsWindows() ? "_tile" : "") + ".png")))));
+
     internal void InitializeTrayIcon()
     {
         _trayIcon = new()
         {
             IsVisible = true,
             ToolTipText = "Github Downloader",
-            Icon = new(new Bitmap(AssetLoader.Open(new(Path.Join(ResPath + "icon.png")))))
+            Icon = LoadTrayIcon(hasUpdates: false)
         };
 
         MainViewModel.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName != nameof(MainViewModel.HasUpdates)) return;
             
-            _trayIcon.Icon = !MainViewModel.HasUpdates ? 
-                new(new Bitmap(AssetLoader.Open(new(Path.Join(ResPath, "icon.png"))))) 
-                : new(new Bitmap(AssetLoader.Open(new(Path.Join(ResPath, "icon_update.png")))));
+            _trayIcon.Icon = LoadTrayIcon(MainViewModel.HasUpdates);
         };
 
         _trayIcon.Clicked += (_, _) =>
