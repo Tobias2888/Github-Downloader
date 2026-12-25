@@ -107,7 +107,7 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
                 catch (Exception exception)
                 {
                     _ = Logger.LogE($"Repository download failed ({exception.GetType().Name})");
-                    progressText("Repository download failed. Check connectivity and permissions.");
+                    progressText(exception is TimeoutException ? exception.Message : "Repository download failed. Check connectivity and permissions.");
                     operation.Finish(HistoryStatus.Failed, HistoryOutcome.DownloadFailed);
                 }
                 operation.Dispose();
@@ -217,7 +217,8 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
         catch (Exception exception)
         {
             _ = Logger.LogE($"Repository operation failed ({exception.GetType().Name})");
-            progressText("Repository operation failed. Check connectivity, permissions, and installation requirements.");
+            progressText(exception is TimeoutException ? exception.Message
+                : "Repository operation failed. Check connectivity, permissions, and installation requirements.");
             operation.Finish(HistoryStatus.Failed, downloaded ? HistoryOutcome.Failed : HistoryOutcome.DownloadFailed);
             return HistoryStatus.Failed;
         }

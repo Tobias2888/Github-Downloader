@@ -23,6 +23,9 @@ internal sealed class DaemonProcess : IAsyncDisposable
     public string Socket => Path.Combine(Data, "run", "daemon.sock");
     public Process Process => _process!;
 
+    /// <summary>Makes every request to GitHub fail at once: nothing listens on this proxy's port.</summary>
+    public bool Offline { get; init; }
+
     public DaemonProcess(params Repo[] repos)
     {
         Directory.CreateDirectory(Data);
@@ -68,6 +71,7 @@ internal sealed class DaemonProcess : IAsyncDisposable
         start.Environment["Authentication__PamService"] = "other";
         // Keeps the user's keyring out of reach.
         start.Environment["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/nonexistent";
+        if (Offline) start.Environment["HTTPS_PROXY"] = start.Environment["https_proxy"] = "http://127.0.0.1:1";
         foreach (string variable in new[] { "INVOCATION_ID", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME" }) start.Environment.Remove(variable);
         return Process.Start(start)!;
     }

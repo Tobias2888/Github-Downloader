@@ -17,8 +17,9 @@ internal static class ArgInstallLocal
             return CliArgs.Usage;
         }
 
-        // The daemon runs in another folder, so it needs full paths.
-        string path = Path.GetFullPath(args[1]);
+        string? destination = null;
+        if (!CliArgs.TryGetFullPath(args[1], error, out string path)
+            || args.Length == 4 && !CliArgs.TryGetFullPath(args[3], error, out destination)) return CliArgs.Usage;
         if (!File.Exists(path))
         {
             error.WriteLine($"File {path} does not exist");
@@ -34,7 +35,7 @@ internal static class ArgInstallLocal
         bool isPackage = InstallationManager.IsArchPackageFile(path) || Path.GetExtension(path).Equals(".deb", StringComparison.OrdinalIgnoreCase);
         string? password = isPackage ? await SudoPassword.AskIfNeededAsync(client) : null;
         JobResponse job = await JobRunner.RunAsync(client, new StartJobRequest(JobKinds.InstallLocal, Path: path,
-            ExtractionDirectory: args.Length == 4 ? Path.GetFullPath(args[3]) : null, Password: password), output, error, "Installing local application");
+            ExtractionDirectory: destination, Password: password), output, error, "Installing local application");
         bool success = job.State == JobStates.Succeeded;
         output.WriteLine(success ? "Local file installed." : "Local file installation failed.");
         return success ? CliArgs.Success : CliArgs.Failure;

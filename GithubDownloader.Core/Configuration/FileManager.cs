@@ -141,6 +141,8 @@ public static class FileManager
             }
 
             RunningOperations.ThrowIfAny();
+            // Checked first, so that a file that cannot be used does not replace the current configuration.
+            _ = ConfigurationArchive.ParseRepositories(await File.ReadAllTextAsync(sourceFile));
             File.Copy(sourceFile, Path.Join(AppdataPath, "repos.json"), true);
             await LoadRepos(refreshDetails);
 

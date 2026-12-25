@@ -45,6 +45,12 @@ internal static class ArgCrashReports
             error.WriteLine(exception.Message);
             return CliArgs.Usage;
         }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _ = Logger.LogE($"Saving crash reporting choice failed ({exception.GetType().Name})");
+            error.WriteLine($"The choice could not be saved: {exception.Message}");
+            return CliArgs.Failure;
+        }
     }
 
     /// <summary>"on" is the choice of versions before Crashdesk, kept so scripts keep working.</summary>

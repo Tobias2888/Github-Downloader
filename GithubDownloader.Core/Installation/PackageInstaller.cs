@@ -89,7 +89,7 @@ internal sealed class PackageInstaller(InstallationContext context)
                 RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false
             }, "AppImage resource extraction");
 
-            string? icon = FindAppImageIcon(Path.Combine(directory, "squashfs-root"));
+            string? icon = FindAppImageIcon(directory);
             if (icon is null) _ = Logger.LogW("AppImage does not contain a usable icon");
             else File.Copy(icon, iconPath, overwrite: true);
         }
@@ -101,35 +101,61 @@ internal sealed class PackageInstaller(InstallationContext context)
         }
     }
 
-    private static string? FindAppImageIcon(string root)
+    private static string? FindAppImageIcon(string extractionDirectory)
     {
-        if (!Directory.Exists(root)) return null;
+        // Some AppImages extract to another folder and only link squashfs-root to it.
+        string? root = ResolveInside(extractionDirectory, extractionDirectory, "squashfs-root");
+        if (root is null || !Directory.Exists(root)) return null;
         List<string> candidates = [".DirIcon"];
         foreach (string desktopFile in Directory.GetFiles(root, "*.desktop"))
         {
-            string? path = ResolveAppImageFile(root, Path.GetFileName(desktopFile));
+            string? path = ResolveFile(Path.GetFileName(desktopFile));
             if (path is null) continue;
             string? iconLine = File.ReadLines(path).FirstOrDefault(line => line.StartsWith("Icon=", StringComparison.Ordinal));
             if (iconLine is null) continue;
             string name = iconLine["Icon=".Length..].Trim();
             if (name.Length > 0) candidates.AddRange([name + ".png", name + ".svg", name]);
         }
-        return candidates.Select(candidate => ResolveAppImageFile(root, candidate)).FirstOrDefault(path => path is not null);
+        return candidates.Select(ResolveFile).FirstOrDefault(path => path is not null);
+
+        string? ResolveFile(string relativePath) =>
+            ResolveInside(extractionDirectory, root, relativePath) is string path && File.Exists(path) ? path : null;
     }
 
-    private static string? ResolveAppImageFile(string root, string relativePath)
+    /// <summary>
+    /// Follows links one path part at a time, because a linked folder can lead outside just as a linked file can.
+    /// Returns a path without links, or null if it leaves the boundary. The path need not exist.
+    /// </summary>
+    private static string? ResolveInside(string boundary, string start, string relativePath)
     {
-        string prefix = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
-        string path = Path.GetFullPath(Path.Combine(root, relativePath));
+        boundary = Path.GetFullPath(boundary);
+        string current = Path.GetFullPath(start);
+        Stack<string> remaining = [];
         // Bound the walk so that circular links cannot hang the installation.
-        for (int depth = 0; depth < 40; depth++)
+        int linksLeft = 40;
+        if (!Follow(relativePath)) return null;
+        while (remaining.TryPop(out string? part))
         {
-            if (!path.StartsWith(prefix, StringComparison.Ordinal)) return null;
-            string? target = new FileInfo(path).LinkTarget;
-            if (target is null) return File.Exists(path) ? path : null;
-            path = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!, target));
+            if (part is "" or ".") continue;
+            if (part == "..")
+            {
+                if (current == boundary) return null;
+                current = Path.GetDirectoryName(current)!;
+                continue;
+            }
+            string next = Path.Combine(current, part);
+            string? target = new FileInfo(next).LinkTarget;
+            if (target is null) current = next;
+            else if (linksLeft-- == 0 || !Follow(target)) return null;
         }
-        return null;
+        return current;
+
+        bool Follow(string path)
+        {
+            if (Path.IsPathRooted(path)) return false;
+            foreach (string part in path.Split('/').Reverse()) remaining.Push(part);
+            return true;
+        }
     }
 
     private static async Task RunAppImageCommandAsync(ProcessStartInfo start, string action)
@@ -158,7 +184,7 @@ internal sealed class PackageInstaller(InstallationContext context)
         string desktopFile = $"""
                              [Desktop Entry]
                              Name={displayName}
-                             Comment={asset.Repo.Description}
+                             Comment={ArchiveAppLauncher.EscapeValue(asset.Repo.Description)}
                              GenericName={displayName}
                              Exec={DesktopEntryCommand.Create(asset.TempAssetPath, asset.Repo.DesktopEntryArguments)}
                              Icon={iconPath}

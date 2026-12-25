@@ -102,6 +102,16 @@ public sealed class CliArgumentTests : IDisposable
     }
 
     [Fact]
+    public async Task EmptyPathsAreRejectedWithoutThrowing()
+    {
+        Assert.Equal(CliArgs.Usage, await ArgRepo.ExecuteAsync(["repo", "0", "set-downloadpath", ""], _repos, ChangeAsync, _output, _error));
+        Assert.Equal(CliArgs.Usage, await ArgInstallLocal.ExecuteAsync(["install-local", ""], _output, _error,
+            () => throw new InvalidOperationException("Must not connect.")));
+        Assert.Empty(_changes);
+        Assert.Contains("The path is empty.", _error.ToString());
+    }
+
+    [Fact]
     public void ListVersionsUsageNamesVersions()
     {
         int result = ArgList.Execute(["list", "versions"], _repos, _output, _error);

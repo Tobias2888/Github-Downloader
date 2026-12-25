@@ -17,6 +17,8 @@ ghd --gui
 ghd crash-reports crashes
 ```
 
+The exit code is 0 if the command succeeded, 1 if it failed and 2 if it was used wrongly. `ghd check` and `ghd update` also return 1 if any repository could not be checked, even if others were updated.
+
 ## Background service
 
 The desktop app, `ghd` and the web UI all work through one background service, so they can be used at the same time and show the same state. `ghd` starts it when needed.

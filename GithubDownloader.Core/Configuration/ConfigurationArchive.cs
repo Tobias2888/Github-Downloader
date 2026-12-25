@@ -1,3 +1,4 @@
+using GithubDownloader.Core.GitHub;
 using GithubDownloader.Core.LocalApplications;
 using GithubDownloader.Core.Installation.Archives;
 using System.Formats.Tar;
@@ -129,8 +130,7 @@ public static class ConfigurationArchive
             // A computer without the desktop app has no appsettings.json.
             if (!names.Contains("repos.json") || !names.Contains("appsettings.json") && !names.Contains(SharedSettings.FileName))
                 throw new InvalidDataException("The archive must contain repos.json and settings.json or appsettings.json.");
-            List<Repo>? repos = JsonSerializer.Deserialize<List<Repo>>(File.ReadAllText(Path.Combine(staging, "repos.json")));
-            if (repos is null || repos.Any(repo => repo is null)) throw new InvalidDataException("Invalid repository configuration.");
+            List<Repo> repos = ParseRepositories(File.ReadAllText(Path.Combine(staging, "repos.json")));
             if (repos.Any(repo => repo.ArchiveInstallation is not null))
             {
                 foreach (Repo repo in repos.Where(repo => repo.ArchiveInstallation is not null))
@@ -189,6 +189,15 @@ public static class ConfigurationArchive
             }
         }
         finally { Directory.Delete(staging, true); }
+    }
+
+    /// <summary>Reads repositories from a file that may come from someone else.</summary>
+    internal static List<Repo> ParseRepositories(string json)
+    {
+        List<Repo>? repos = JsonSerializer.Deserialize<List<Repo>>(json);
+        if (repos is null || repos.Any(repo => repo is null)) throw new InvalidDataException("Invalid repository configuration.");
+        GitHubAddress.EnsureOnGitHub(repos);
+        return repos;
     }
 
     private static void ValidateName(string name)
