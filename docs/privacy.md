@@ -28,7 +28,7 @@ The current log is sent from its start, including what was logged before you agr
 
 The data is used to find and fix errors in GitHub Downloader, and for nothing else. The web server's log is also used to protect the server against attacks.
 
-- **Your crash reports and logs:** your consent (Art. 6(1)(a) GDPR and § 165(3) of the Austrian TKG 2021).
+- **Your crash reports and logs:** your consent (Art. 6(1)(a) GDPR and the national rules under Art. 5(3) of the ePrivacy Directive, in Austria § 165(3) TKG 2021).
 - **Data about other people** in the logs of a computer whose web UI they use, **and the web server's log:** legitimate interests (Art. 6(1)(f) GDPR), which are finding errors and keeping the server secure.
 
 If other people use the web UI on your computer or server, tell them about this notice before you turn logs on.
@@ -52,7 +52,7 @@ You can also ask me for access to your data, for its correction or deletion, to 
 - for logs, the **installation ID**. The settings show it, and so does `ghd crash-reports`.
 - for crash reports, roughly when the error happened and the app version. They carry no installation ID, so I may not be able to tell which ones are yours.
 
-You can complain to a data protection authority. In Austria that is the [Österreichische Datenschutzbehörde](https://www.dsb.gv.at).
+You can complain to a data protection authority, for example the one where you live or work. The one responsible for me is the [Österreichische Datenschutzbehörde](https://www.dsb.gv.at).
 
 You do not have to provide any of this data. The app works the same without it. No automated decisions are made with it.
 
