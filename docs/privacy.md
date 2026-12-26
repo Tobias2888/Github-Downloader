@@ -20,7 +20,7 @@ This applies to the built-in Crashdesk server. If you enter another Crashdesk se
 - for the web UI: the user names and IP addresses of people who log in or whose account is not allowed to, the IP addresses of other failed logins, and this computer's own network addresses
 - the app version, your operating system and a random ID of this installation
 
-The current log is sent from its start, including what was logged before you agreed. The computer name in the log's header is left out, and the home folder of the account the app runs as is shown as `~`. The app does not log passwords or your access token.
+The current log is sent from its start, including what was logged before you agreed. The computer name in the log's header is left out, and the home folder of the account the app runs as is shown as `~`. The app does not log passwords or your access tokens.
 
 **When anything is sent**, the web server also logs the IP address it came from, the time and the address that was requested. For log files, that address contains the installation ID and the file name.
 
@@ -58,4 +58,4 @@ You do not have to provide any of this data. The app works the same without it. 
 
 ## Other connections
 
-The app loads repository information and downloads directly from GitHub, which receives your IP address then. [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-privacy-statement) applies to that; I do not receive this data.
+The app loads repository information and downloads directly from the servers of the repositories you add: GitHub, GitLab, Gitea or Forgejo, or a server of your own. Release files can be on other servers that the project links to. Each of these servers receives your IP address then, and the first ones also your access token if you saved one for them. Their own privacy policies apply to that, for example [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-privacy-statement); I do not receive this data.

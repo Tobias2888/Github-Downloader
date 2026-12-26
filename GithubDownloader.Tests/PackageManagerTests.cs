@@ -86,7 +86,7 @@ public sealed class PackageManagerTests
         PackageInstaller packages = new(new InstallationContext(platform, "test-password"));
         string path = Path.GetFullPath("package with 'quotes'.pkg.tar.zst");
         bool called = false;
-        bool result = await packages.InstallArchPackageAsync(path, _ => { }, (start, _) =>
+        bool result = await packages.InstallArchPackagesAsync([path], _ => { }, (start, _) =>
         {
             called = true;
             Assert.Equal(platform == Platform.Avalonia ? "/usr/bin/pkexec" : "/usr/bin/sudo", start.FileName);
@@ -99,6 +99,68 @@ public sealed class PackageManagerTests
         });
         Assert.True(called);
         Assert.Equal(exitCode == 0, result);
+    }
+
+    private static RepositoryAsset NewPackage(string name) =>
+        new(new Repo { Url = "", Name = "owner/" + name }, Path.GetFullPath(name + ".pkg.tar.zst"), "v2");
+
+    private static InstallationManager Metadata() => new("/unused", "/unused", (start, _) =>
+    {
+        string file = Path.GetFileName(start.ArgumentList.Last());
+        return Task.FromResult(file.StartsWith("damaged") ? new InstallationManager.CommandResult(1, "")
+            : new InstallationManager.CommandResult(0, file.Split('.', '~')[0] + "\n"));
+    });
+
+    [Theory]
+    [InlineData(Platform.Avalonia)]
+    [InlineData(Platform.Terminal)]
+    public async Task SeveralArchPackagesNeedOnePacmanCommand(Platform platform)
+    {
+        RepositoryAsset[] assets = [NewPackage("first"), NewPackage("damaged"), NewPackage("second"), NewPackage("third")];
+        List<string[]> commands = [];
+        IReadOnlyDictionary<Repo, string> failures = await new PackageInstaller(new InstallationContext(platform, "test-password"))
+            .InstallTogetherAsync(assets, _ => { }, Metadata(), (start, _) =>
+            {
+                commands.Add(start.ArgumentList.ToArray());
+                return Task.FromResult(0);
+            });
+        Assert.Equal(new[] { "/usr/bin/pacman", "-U", "--noconfirm", "--", assets[0].TempAssetPath, assets[2].TempAssetPath, assets[3].TempAssetPath },
+            Assert.Single(commands).TakeLast(7));
+        // One damaged file does not stop the others.
+        Assert.Same(assets[1].Repo, Assert.Single(failures).Key);
+        Assert.Equal(new[] { "first", "", "second", "third" }, assets.Select(asset => asset.Repo.InstalledArchPackage));
+    }
+
+    [Fact]
+    public async Task ARefusedCommandInstallsNoneAndIsNotRepeated()
+    {
+        RepositoryAsset[] assets = [NewPackage("first"), NewPackage("second")];
+        int commands = 0;
+        IReadOnlyDictionary<Repo, string> failures = await new PackageInstaller(InstallationContext.Terminal)
+            .InstallTogetherAsync(assets, _ => { }, Metadata(), (_, _) =>
+            {
+                commands++;
+                return Task.FromResult(1);
+            });
+        Assert.Equal(1, commands);
+        Assert.Equal(2, failures.Count);
+        Assert.All(failures.Values, message => Assert.Contains("exit code 1. The packages were installed together", message));
+        Assert.All(assets, asset => Assert.Empty(asset.Repo.InstalledArchPackage));
+    }
+
+    [Fact]
+    public async Task TwoFilesOfTheSamePackageAreInstalledAfterEachOther()
+    {
+        RepositoryAsset[] assets = [NewPackage("app"), NewPackage("app~2"), NewPackage("other")];
+        List<string[]> commands = [];
+        Assert.Empty(await new PackageInstaller(InstallationContext.Terminal).InstallTogetherAsync(assets, _ => { }, Metadata(), (start, _) =>
+        {
+            commands.Add(start.ArgumentList.SkipWhile(argument => argument != "--").Skip(1).ToArray());
+            return Task.FromResult(0);
+        }));
+        Assert.Equal(2, commands.Count);
+        Assert.Equal(new[] { assets[0].TempAssetPath, assets[2].TempAssetPath }, commands[0]);
+        Assert.Equal(new[] { assets[1].TempAssetPath }, commands[1]);
     }
 
     [Theory]
@@ -215,7 +277,7 @@ public sealed class PackageManagerTests
             bool success;
             if (batch)
                 success = await UpdateManager.RunBatchAsync([repo], _ => { }, _ => { }, false, false,
-                    downloadFile: Download, cachePath: root, installDebianAssets: _ =>
+                    downloadFile: Download, cachePath: root, installPackages: _ =>
                     {
                         installerCalled = true;
                         return Task.FromResult(false);

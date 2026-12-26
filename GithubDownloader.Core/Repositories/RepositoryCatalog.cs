@@ -17,7 +17,7 @@ internal sealed class RepositoryCatalog(Action save) : IDisposable
     public event Action? ListChanged;
     private static readonly HashSet<string> PersistedProperties =
     [
-        nameof(Repo.AssetName), nameof(Repo.AssetRule), nameof(Repo.ExcludedFromDownloadAll),
+        nameof(Repo.AssetName), nameof(Repo.AssetRule), nameof(Repo.SkippedTags), nameof(Repo.ExcludedFromDownloadAll),
         nameof(Repo.TargetTag), nameof(Repo.IncludePrereleases), nameof(Repo.Tag), nameof(Repo.DownloadPath),
         nameof(Repo.SaveFileAnyway), nameof(Repo.AutoExtract), nameof(Repo.CreateArchiveLauncher),
         nameof(Repo.ArchiveInstallation), nameof(Repo.NewFileName), nameof(Repo.InstalledDebianPackage),
@@ -60,6 +60,7 @@ internal sealed class RepositoryCatalog(Action save) : IDisposable
 
     private void CollectionChanged(object? sender, NotifyCollectionChangedEventArgs args)
     {
+        RepositoryIds.Ensure(_repos);
         SynchronizeSubscriptions();
         _ = Logger.LogD($"Repository list changed: {args.Action}");
         save();

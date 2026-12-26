@@ -7,6 +7,7 @@ using System.Text.Json;
 using GithubDownloader.Core.Contracts;
 using GithubDownloader.Core.Daemon;
 using GithubDownloader.Core.Models;
+using GithubDownloader.Core.Providers;
 using LoggerLib;
 using RepoResponse = GithubDownloader.Core.Contracts.RepoResponse;
 
@@ -88,13 +89,18 @@ public sealed class DaemonClient : IDisposable
     public Task RestartDaemonAsync(CancellationToken cancellation = default) => SendAsync(HttpMethod.Post, "api/daemon/restart", null, cancellation);
 
     public async Task<List<RepoResponse>> GetRepositoriesAsync() => (await GetAsync<ReposListResponse>("api/repositories")).Repos;
-    public Task<RepoResponse> AddRepositoryAsync(string url) => SendAsync<RepoResponse>(HttpMethod.Post, "api/repositories", new AddRepoRequest(url));
-    public Task<RepoResponse> AddRepositoryAsync(string publisher, string name) =>
-        SendAsync<RepoResponse>(HttpMethod.Post, "api/repositories/by-name", new AddRepoByNameRequest(publisher, name));
-    public Task<RepoResponse> UpdateRepositoryAsync(string url, UpdateRepoRequest request) => SendAsync<RepoResponse>(HttpMethod.Patch, RepositoryPath(url), request);
-    public Task RemoveRepositoryAsync(string url) => SendAsync(HttpMethod.Delete, RepositoryPath(url));
-    public Task ReorderRepositoriesAsync(IEnumerable<string> urls) => SendAsync(HttpMethod.Post, "api/repositories/order", new ReorderReposRequest(urls.ToList()));
-    private static string RepositoryPath(string url) => "api/repositories/" + Uri.EscapeDataString(url);
+    public Task<RepoResponse> AddRepositoryAsync(string url, ProviderKind? provider = null) =>
+        SendAsync<RepoResponse>(HttpMethod.Post, "api/repositories", new AddRepoRequest(url, provider));
+    public Task<RepoResponse> AddRepositoryAsync(string publisher, string name, ProviderKind? provider, string? server = null) =>
+        SendAsync<RepoResponse>(HttpMethod.Post, "api/repositories/by-name", new AddRepoByNameRequest(publisher, name, provider, server));
+    public Task<RepoResponse> UpdateRepositoryAsync(string id, UpdateRepoRequest request) => SendAsync<RepoResponse>(HttpMethod.Patch, RepositoryPath(id), request);
+    public Task RemoveRepositoryAsync(string id) => SendAsync(HttpMethod.Delete, RepositoryPath(id));
+    public Task ReorderRepositoriesAsync(IEnumerable<string> ids) => SendAsync(HttpMethod.Post, "api/repositories/order", new ReorderReposRequest(ids.ToList()));
+    private static string RepositoryPath(string id) => "api/repositories/" + Uri.EscapeDataString(id);
+
+    /// <summary>What updating or reinstalling would do, without doing it.</summary>
+    public async Task<List<UpdatePreview>> PreviewUpdatesAsync(PreviewUpdatesRequest request) =>
+        (await SendAsync<PreviewUpdatesResponse>(HttpMethod.Post, "api/updates/preview", request)).Repositories;
 
     public Task<LocalApp> UpdateLocalAppAsync(string id, UpdateLocalAppRequest request) =>
         SendAsync<LocalApp>(HttpMethod.Patch, "api/local-apps/" + Uri.EscapeDataString(id), request);
@@ -102,8 +108,12 @@ public sealed class DaemonClient : IDisposable
 
     public Task<SharedSettingsResponse> UpdateSettingsAsync(UpdateSharedSettingsRequest request) => SendAsync<SharedSettingsResponse>(HttpMethod.Patch, "api/settings", request);
     public Task<PatStatusResponse> GetTokenStatusAsync() => GetAsync<PatStatusResponse>("api/settings/pat");
-    public Task SetTokenAsync(string token) => SendAsync(HttpMethod.Post, "api/settings/pat", new SetPatRequest(token));
-    public Task RemoveTokenAsync() => SendAsync(HttpMethod.Delete, "api/settings/pat");
+    /// <param name="server">The address of the server the token is for; null for GitHub.</param>
+    /// <param name="provider">The server's platform; null to recognize it.</param>
+    public Task SetTokenAsync(string token, string? server = null, ProviderKind? provider = null) =>
+        SendAsync(HttpMethod.Post, "api/settings/pat", new SetPatRequest(token, server, provider));
+    public Task RemoveTokenAsync(string? server = null) =>
+        SendAsync(HttpMethod.Delete, "api/settings/pat" + (server is null ? "" : "?server=" + Uri.EscapeDataString(server)));
     public Task SetCrashReportsAsync(SetCrashReportsRequest request) => SendAsync(HttpMethod.Put, "api/settings/crash-reports", request);
     public Task ClearDataAsync() => SendAsync(HttpMethod.Post, "api/settings/clear-data");
     public Task ExportAsync(ExportConfigRequest request) => SendAsync(HttpMethod.Post, "api/config/export", request);

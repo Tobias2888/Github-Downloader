@@ -1,5 +1,5 @@
 using GithubDownloader.Core.Installation;
-using GithubDownloader.Core.GitHub;
+using GithubDownloader.Core.Providers;
 using System.Diagnostics;
 using GithubDownloader.Desktop.Services;
 using GithubDownloader.Core;
@@ -32,14 +32,14 @@ public sealed class ActionLoggingTests : IAsyncLifetime
         try
         {
             Console.SetOut(console);
-            using HttpResponseMessage? response = await Api.GetRequest(PrivateData + "/relative-url", PrivateData);
+            using HttpResponseMessage? response = await Api.GetRequest(PrivateData + "/relative-url", new Credential(ProviderInstance.GitHub, PrivateData));
             Assert.Null(response);
             Assert.Empty(console.ToString());
         }
         finally { Console.SetOut(original); }
 
         string log = await ReadLogAsync();
-        Assert.Contains("GitHub API request failed (InvalidOperationException)", log);
+        Assert.Contains("API request failed (InvalidOperationException)", log);
         Assert.DoesNotContain(PrivateData, log);
         Assert.DoesNotContain("First chance:", log);
     }

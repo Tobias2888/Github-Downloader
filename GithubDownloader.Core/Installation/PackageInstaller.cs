@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using FileLib;
 using GithubDownloader.Core.Enums;
+using GithubDownloader.Core.Models;
 using LoggerLib;
 
 namespace GithubDownloader.Core.Installation;
@@ -36,7 +37,7 @@ internal sealed class PackageInstaller(InstallationContext context)
         {
             InstallationManager installations = new(_context);
             string package = await installations.ReadDebianPackageNameAsync(asset.TempAssetPath);
-            if (!await InstallDebsAsync([asset.TempAssetPath], progressText, [new(asset.Repo.Url, asset.Tag, package, "")])) return false;
+            if (!await InstallDebsAsync([asset.TempAssetPath], progressText, [new(asset.Repo.Id, asset.Tag, package, "")])) return false;
             asset.Repo.InstalledDebianPackage = package;
             return true;
         }
@@ -261,23 +262,70 @@ internal sealed class PackageInstaller(InstallationContext context)
         return start;
     }
 
+    /// <summary>Installs packages of one package manager with one command, and so with one request for a password.</summary>
+    /// <returns>Why packages were not installed; all others were.</returns>
+    internal async Task<IReadOnlyDictionary<Repo, string>> InstallTogetherAsync(IReadOnlyList<Asset> assets, Action<string> progressText,
+        InstallationManager? installations = null, Func<ProcessStartInfo, Action<string>, Task<int>>? run = null)
+    {
+        installations ??= new(_context);
+        bool isArch = InstallationManager.IsArchPackageFile(assets[0].TempAssetPath);
+        Dictionary<Repo, string> failures = [];
+        List<(Asset Asset, string Package)> waiting = [];
+        foreach (Asset asset in assets)
+        {
+            try
+            {
+                waiting.Add((asset, isArch ? await installations.ReadArchPackageNameAsync(asset.TempAssetPath)
+                    : await installations.ReadDebianPackageNameAsync(asset.TempAssetPath)));
+            }
+            catch (Exception exception)
+            {
+                // A damaged file must not keep the others from being installed.
+                _ = Logger.LogE($"Package could not be read ({exception.GetType().Name})");
+                failures[asset.Repo] = "Installation failed: the downloaded file is not a valid package.";
+            }
+        }
+
+        string reason = "";
+        void Report(string message) => progressText(reason = message);
+        while (waiting.Count > 0)
+        {
+            // Package managers refuse two files of the same package in one command.
+            List<(Asset Asset, string Package)> together = waiting.DistinctBy(item => item.Package).ToList();
+            waiting = waiting.Except(together).ToList();
+            List<string> paths = together.Select(item => item.Asset.TempAssetPath).ToList();
+            List<PendingPackage> record = together.Select(item => new PendingPackage(item.Asset.Repo.Id, item.Asset.Tag,
+                isArch ? "" : item.Package, isArch ? item.Package : "")).ToList();
+            bool installed = isArch ? await InstallArchPackagesAsync(paths, Report, run, record) : await InstallDebsAsync(paths, Report, record);
+            foreach ((Asset asset, string package) in together)
+            {
+                if (!installed)
+                    failures[asset.Repo] = together.Count == 1 ? reason
+                        : $"{reason}. The packages were installed together, so one that fails stops all. Update them one by one to find it.";
+                else if (isArch) asset.Repo.InstalledArchPackage = package;
+                else asset.Repo.InstalledDebianPackage = package;
+            }
+        }
+        return failures;
+    }
+
     internal async Task<bool> InstallArchAssetAsync(Asset asset, Action<string> progressText,
         InstallationManager? installations = null, Func<ProcessStartInfo, Action<string>, Task<int>>? run = null)
     {
         installations ??= new(_context);
         string package = await installations.ReadArchPackageNameAsync(asset.TempAssetPath);
-        if (!await InstallArchPackageAsync(asset.TempAssetPath, progressText, run, [new(asset.Repo.Url, asset.Tag, "", package)])) return false;
+        if (!await InstallArchPackagesAsync([asset.TempAssetPath], progressText, run, [new(asset.Repo.Id, asset.Tag, "", package)])) return false;
         asset.Repo.InstalledArchPackage = package;
         return true;
     }
 
-    internal async Task<bool> InstallArchPackageAsync(string path, Action<string> progressText,
+    internal async Task<bool> InstallArchPackagesAsync(IReadOnlyList<string> paths, Action<string> progressText,
         Func<ProcessStartInfo, Action<string>, Task<int>>? run = null, IReadOnlyList<PendingPackage>? packagesToRecord = null)
     {
-        _ = Logger.LogI("Installing Arch package");
-        progressText("Installing Arch package...");
+        _ = Logger.LogI($"Installing Arch packages (count {paths.Count})");
+        progressText(paths.Count == 1 ? "Installing Arch package..." : "Installing Arch packages...");
         ProcessStartInfo start = CreatePackageInstallStartInfo(InstallationManager.ArchInstallerPath);
-        foreach (string argument in new[] { "-U", "--noconfirm", "--", Path.GetFullPath(path) })
+        foreach (string argument in new[] { "-U", "--noconfirm", "--" }.Concat(paths.Select(Path.GetFullPath)))
             start.ArgumentList.Add(argument);
         int exitCode = run is null ? await RunPackageInstallCommandAsync(start, progressText, packagesToRecord) : await run(start, progressText);
         if (exitCode == 0)

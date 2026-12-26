@@ -2,6 +2,7 @@ using GithubDownloader.Core;
 using GithubDownloader.Core.Configuration;
 using GithubDownloader.Core.Contracts;
 using GithubDownloader.Core.Diagnostics;
+using GithubDownloader.Core.Providers;
 using GithubDownloader.Daemon.Services;
 using LoggerLib;
 using Microsoft.AspNetCore.Mvc;
@@ -22,19 +23,35 @@ public sealed class SettingsController(SharedSettingsService settings, Repositor
     [HttpGet("pat")]
     public PatStatusResponse GetPatStatus()
     {
-        bool exists = !string.IsNullOrEmpty(AccessToken.Lookup());
-        return new PatStatusResponse(exists, BackgroundKeyringAccessTokenStore.IsLocked);
+        // Looking all of them up also notices if the keyring was unlocked.
+        IReadOnlyList<ProviderInstance> servers = AccessToken.Servers;
+        foreach (ProviderInstance server in servers) _ = AccessToken.Lookup(server);
+        bool exists = !string.IsNullOrEmpty(AccessToken.Lookup(ProviderInstance.GitHub));
+        return new PatStatusResponse(exists, BackgroundKeyringAccessTokenStore.IsLocked,
+            servers.Select(server => new TokenServerResponse(server.Kind, server.BaseUrl)).ToList());
     }
 
     [HttpPost("pat")]
-    public IActionResult SetPat(SetPatRequest request)
+    public async Task<IActionResult> SetPat(SetPatRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.Pat)) throw new ArgumentException("The personal access token cannot be empty.");
-        return ChangePat(() => AccessToken.Store.Store(request.Pat.Trim()), "saved");
+        // Otherwise the token would be saved for GitHub and sent there.
+        if (string.IsNullOrWhiteSpace(request.Server) && request.Provider is not null and not ProviderKind.GitHub)
+            throw new ArgumentException($"Enter the address of the {request.Provider} server, such as https://gitlab.com.");
+        ProviderInstance server = string.IsNullOrWhiteSpace(request.Server) ? ProviderInstance.GitHub
+            : await UpdateManager.FindServerAsync(request.Server, request.Provider);
+        return ChangePat(() => AccessToken.Save(server, request.Pat.Trim()), "saved");
     }
 
     [HttpDelete("pat")]
-    public IActionResult RemovePat() => ChangePat(AccessToken.Store.Clear, "removed");
+    public IActionResult RemovePat(string? server = null)
+    {
+        if (string.IsNullOrWhiteSpace(server)) return ChangePat(() => AccessToken.Remove(ProviderInstance.GitHub), "removed");
+        ProviderInstance saved = ProviderInstance.TryNormalize(server, out string address)
+            && AccessToken.Servers.Prepend(ProviderInstance.GitHub).FirstOrDefault(known => known.BaseUrl == address) is ProviderInstance found
+            ? found : throw new KeyNotFoundException($"No access token is saved for {server}.");
+        return ChangePat(() => AccessToken.Remove(saved), "removed");
+    }
 
     private IActionResult ChangePat(Action change, string done)
     {
@@ -42,7 +59,7 @@ public sealed class SettingsController(SharedSettingsService settings, Repositor
         {
             change();
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
+        catch (Exception exception) when (exception is not (OutOfMemoryException or ArgumentException))
         {
             // The keyring library throws plain exceptions; their text can be shown but never holds the token.
             _ = Logger.LogE($"Personal access token could not be {done} ({exception.GetType().Name})");

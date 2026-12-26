@@ -1,3 +1,4 @@
+using GithubDownloader.Core.Repositories;
 using GithubDownloader.Core.LocalApplications;
 using GithubDownloader.Core.Installation.Launchers;
 using GithubDownloader.Core.Installation.Archives;
@@ -67,7 +68,7 @@ public sealed class InstallationManager
 
     public static string GetAppImageId(Repo repo)
     {
-        string id = repo.Name.Replace('/', '-');
+        string id = RepositoryNames.ToFileName(repo.Name);
         ValidateAppImageId(id);
         return id;
     }

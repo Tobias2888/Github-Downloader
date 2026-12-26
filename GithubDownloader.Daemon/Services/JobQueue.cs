@@ -9,7 +9,7 @@ namespace GithubDownloader.Daemon.Services;
 public enum JobState { Queued, Running, Succeeded, Failed, Cancelled }
 
 /// <param name="Kind">What the job does, such as "update"; with the targets it identifies equal requests.</param>
-/// <param name="Targets">Repository addresses or file paths the job works on.</param>
+/// <param name="Targets">IDs of repositories or local apps, or file paths the job works on.</param>
 /// <param name="Origin">The interface that asked: desktop, cli, web or auto.</param>
 /// <param name="ClientId">The connected client that is asked questions, or null if nobody can answer.</param>
 public sealed record JobRequest(string Kind, IReadOnlyList<string> Targets, string Title, string Origin,

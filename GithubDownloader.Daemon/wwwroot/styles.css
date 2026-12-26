@@ -611,9 +611,18 @@ body {
     text-decoration: none;
     font-weight: 600;
     font-size: 14px;
+    display: flex;
+    white-space: nowrap;
+}
+
+/* A long path is cut off before the name of the repository is. */
+.repo-name-link span {
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+}
+
+.repo-name-link .repo-owner {
+    flex-shrink: 1000;
 }
 
 .repo-name-link:hover .repo-title {
@@ -684,6 +693,12 @@ body {
     background: var(--green-dim);
 }
 
+.tag-skipped {
+    color: var(--text-soft);
+    border-style: dashed;
+    text-decoration: line-through;
+}
+
 .tag-target {
     color: var(--accent);
     border-color: rgba(31, 181, 181, 0.4);
@@ -723,6 +738,8 @@ body {
 
 .status-ok { color: var(--green); }
 .status-update { color: var(--orange); }
+.status-skipped,
+.status-none { color: var(--text-muted); }
 
 .asset-list {
     display: flex;
@@ -1290,6 +1307,15 @@ input[type="radio"] {
     color: var(--text-muted);
 }
 
+.saved-tokens-title {
+    font-size: 13px;
+}
+
+.info-item span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 .info-item strong {
     font-family: var(--mono);
     font-size: 12px;
@@ -1507,6 +1533,45 @@ input[type="radio"] {
 
 #repoDetailsBody .form-group > .field-row {
     grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.version-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+
+.version-row {
+    display: flex;
+    align-items: center;
+    gap: 6px 12px;
+    min-height: 30px;
+    font-size: 13px;
+}
+
+.version-label {
+    width: 66px;
+    flex-shrink: 0;
+    color: var(--text-muted);
+}
+
+.version-value {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    flex: 1;
+    min-width: 0;
+}
+
+.version-value .tag {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.version-row .btn {
+    flex-shrink: 0;
 }
 
 #detailAssetRuleMatches {
@@ -1937,6 +2002,7 @@ input[type="radio"] {
     }
 
     .repo-name-link {
+        display: block;
         white-space: normal;
         overflow-wrap: anywhere;
     }
@@ -2168,6 +2234,12 @@ input[type="radio"] {
         grid-column: 1 / -1;
     }
 
+    .repo-table .tag {
+        min-width: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
     #repoTable .cell-repo {
         grid-column: 1;
     }
@@ -2237,6 +2309,7 @@ input[type="radio"] {
     }
 
     .repo-name-link {
+        display: block;
         white-space: normal;
         overflow-wrap: anywhere;
     }

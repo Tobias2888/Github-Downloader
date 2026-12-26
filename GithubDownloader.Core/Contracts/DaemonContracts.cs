@@ -34,12 +34,13 @@ public static class JobStates
     public const string Cancelled = "cancelled";
 }
 
-/// <param name="RepoUrls">The repositories to work on; null or empty for all.</param>
+/// <param name="RepoUrls">IDs or addresses of the repositories to work on; null or empty for all.</param>
 /// <param name="CheckFirst">Look for new releases before updating or reinstalling.</param>
 /// <param name="SkipExcluded">Leave out repositories excluded from "Update all". By default only when updating several.</param>
 /// <param name="LocalAppId">The local app to reinstall, change or uninstall.</param>
 /// <param name="Path">A file on the daemon's computer; only accepted from apps on the same computer.</param>
 /// <param name="PackageName">The package to uninstall, if it is not known.</param>
+/// <param name="AllowSkipped">Install a version the user has marked as skipped. Only for a single repository, after a visible hint.</param>
 /// <param name="Password">The sudo password; used for this job only and never stored or logged.</param>
 public sealed record StartJobRequest(
     [Required] string Kind,
@@ -50,7 +51,8 @@ public sealed record StartJobRequest(
     string? Path = null,
     string? ExtractionDirectory = null,
     string? PackageName = null,
-    string? Password = null
+    string? Password = null,
+    bool AllowSkipped = false
 )
 {
     // Records print every property by default.
@@ -64,9 +66,11 @@ public sealed record AnswerJobRequest([Required] string PromptId, string? Answer
 public sealed record JobPromptResponse(string Id, string Kind, string Text, List<string> Choices);
 
 /// <summary>What happened to one repository of a job.</summary>
-public sealed record JobItemResult(string RepoUrl, string Name, HistoryStatus Status, string Tag, bool DownloadOnly);
+/// <param name="Message">Why it failed or was left out, if that is known.</param>
+public sealed record JobItemResult(string RepoUrl, string Name, HistoryStatus Status, string Tag, bool DownloadOnly, string RepoId = "", string? Message = null);
 
 /// <param name="Origin">The interface that started the job: desktop, cli, web or auto.</param>
+/// <param name="Targets">IDs of repositories or local apps, or file paths.</param>
 /// <param name="Prompt">The open question, only for the client that started the job; others see WaitingForInput.</param>
 /// <param name="Progress">
 /// In an event, its log holds only the lines since the job's previous event. Lines have ascending sequence numbers,
@@ -112,7 +116,7 @@ public static class EventNames
 
 /// <param name="Mode">user or server.</param>
 /// <param name="CrashReports">off, crashes or crashesAndLogs; null until the user has chosen.</param>
-/// <param name="KeyringLocked">The GitHub token cannot be read until the keyring is unlocked.</param>
+/// <param name="KeyringLocked">Saved access tokens cannot be read until the keyring is unlocked.</param>
 /// <param name="ClosingForUpdate">An installer waits to replace GitHub Downloader itself; every client must end.</param>
 public sealed record DaemonStatusResponse(
     string Version,

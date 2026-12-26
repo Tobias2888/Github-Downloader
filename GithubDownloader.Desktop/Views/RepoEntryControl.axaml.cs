@@ -111,6 +111,6 @@ public partial class RepoEntryControl : UserControl
     {
         if (DataContext is not Repo repo) return;
         App application = (App)Application.Current!;
-        await application.TryAsync(() => application.Session.Client.RemoveRepositoryAsync(repo.Url));
+        await application.TryAsync(() => application.Session.Client.RemoveRepositoryAsync(repo.Id));
     }
 }

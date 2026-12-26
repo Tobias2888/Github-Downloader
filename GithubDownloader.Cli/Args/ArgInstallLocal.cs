@@ -9,8 +9,10 @@ namespace GithubDownloader.Cli.Args;
 internal static class ArgInstallLocal
 {
     /// <param name="connect">Called once the arguments are known to be valid.</param>
-    internal static async Task<int> ExecuteAsync(string[] args, TextWriter output, TextWriter error, Func<Task<DaemonClient>> connect)
+    internal static async Task<int> ExecuteAsync(string[] args, CliOutput result, Func<Task<DaemonClient>> connect)
     {
+        TextWriter output = result.Text;
+        TextWriter error = result.Error;
         if (args.Length != 2 && (args.Length != 4 || args[2] != "--extract-to"))
         {
             error.WriteLine("Usage: ghd install-local <file> [--extract-to <folder>]");
@@ -31,6 +33,8 @@ internal static class ArgInstallLocal
             return CliArgs.Usage;
         }
 
+        result.Set("action", "installLocal");
+        result.Set("file", path);
         DaemonClient client = await connect();
         bool isPackage = InstallationManager.IsArchPackageFile(path) || Path.GetExtension(path).Equals(".deb", StringComparison.OrdinalIgnoreCase);
         string? password = isPackage ? await SudoPassword.AskIfNeededAsync(client) : null;

@@ -2,39 +2,45 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 
-namespace GithubDownloader.Core.GitHub;
+namespace GithubDownloader.Core.Providers;
+
+/// <summary>A platform could not be reached or refused a request. The message is meant for the user.</summary>
+public sealed class ProviderException(string message) : Exception(message);
 
 /// <summary>Creates actionable diagnostics without exposing response bodies, URLs, or credentials.</summary>
-internal static class GitHubApiError
+internal static class ProviderError
 {
-    internal static async Task<string> DescribeAsync(HttpResponseMessage? response)
+    internal static async Task<string> DescribeAsync(HttpResponseMessage? response, ProviderInstance instance)
     {
+        string name = instance.DisplayName;
         if (response is null)
-            return "No response from GitHub. Check your connection; the request may have timed out.";
+            return $"No response from {name}. Check your connection; the request may have timed out.";
 
         int status = (int)response.StatusCode;
-        bool primaryLimit = HeaderNumber(response, "x-ratelimit-remaining") == 0;
+        bool primaryLimit = LimitNumber(response, "remaining") == 0;
         bool limited = response.StatusCode == HttpStatusCode.TooManyRequests
             || response.StatusCode == HttpStatusCode.Forbidden
                 && (primaryLimit || response.Headers.Contains("Retry-After") || await HasRateLimitMessageAsync(response));
         if (limited)
         {
-            long? limit = HeaderNumber(response, "x-ratelimit-limit");
+            long? limit = LimitNumber(response, "limit");
             string quota = primaryLimit && limit is > 0 ? $"; 0 of {limit.Value} requests remaining" : "";
             string retry = RetryAdvice(response, primaryLimit);
-            return $"GitHub API rate limit exceeded (HTTP {status}{quota}). {retry} "
-                + "For a higher limit on unauthenticated requests, configure a GitHub personal access token.";
+            return $"{name} API rate limit exceeded (HTTP {status}{quota}). {retry} "
+                + $"For a higher limit on unauthenticated requests, configure {(instance.Kind == ProviderKind.GitHub ? "a GitHub personal access token" : "an access token for this server")}.";
         }
 
         return response.StatusCode switch
         {
-            HttpStatusCode.Unauthorized => "GitHub authentication failed (HTTP 401). Check whether your personal access token is invalid, expired, or revoked.",
-            HttpStatusCode.Forbidden => "GitHub denied access (HTTP 403). Check your token permissions and repository access.",
-            HttpStatusCode.NotFound => "GitHub repository or releases were not found (HTTP 404). Check the repository name and token access for private repositories.",
-            _ when status >= 500 => $"GitHub is temporarily unavailable (HTTP {status}). Try again later.",
-            _ => $"GitHub API request failed (HTTP {status})."
+            HttpStatusCode.Unauthorized => $"{name} authentication failed (HTTP 401). Check whether your access token for it is missing, invalid, expired, or revoked.",
+            HttpStatusCode.Forbidden => $"{name} denied access (HTTP 403). Check your token permissions and repository access.",
+            HttpStatusCode.NotFound => $"The repository or its releases were not found on {name} (HTTP 404). Check the repository name and token access for private repositories.",
+            _ when status >= 500 => $"{name} is temporarily unavailable (HTTP {status}). Try again later.",
+            _ => $"{name} API request failed (HTTP {status})."
         };
     }
+
+    internal static string InvalidAnswer(ProviderInstance instance) => $"{instance.DisplayName} sent an answer that is not understood. Check the address and the platform.";
 
     private static string RetryAdvice(HttpResponseMessage response, bool primaryLimit)
     {
@@ -46,7 +52,7 @@ internal static class GitHubApiError
             if (DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset retry))
                 return $"Retry after {retry.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz} (local time).";
         }
-        long? reset = HeaderNumber(response, "x-ratelimit-reset");
+        long? reset = LimitNumber(response, "reset");
         if (primaryLimit && reset.HasValue)
         {
             try
@@ -58,6 +64,10 @@ internal static class GitHubApiError
         }
         return "Wait at least one minute before retrying; if still limited, wait longer.";
     }
+
+    /// <summary>GitHub and GitLab name their headers differently.</summary>
+    private static long? LimitNumber(HttpResponseMessage response, string name) =>
+        HeaderNumber(response, "x-ratelimit-" + name) ?? HeaderNumber(response, "ratelimit-" + name);
 
     private static long? HeaderNumber(HttpResponseMessage response, string name)
     {

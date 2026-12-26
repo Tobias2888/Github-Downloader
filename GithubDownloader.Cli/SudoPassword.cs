@@ -16,8 +16,8 @@ internal static class SudoPassword
     }
 
     /// <summary>Whether updating the repository runs a package manager.</summary>
-    internal static bool InstallsPackage(Repo repo, bool reinstall) =>
-        (reinstall || !repo.IsUpToDate && repo.Tag.Length > 0) && !repo.IsDownloadOnly
+    internal static bool InstallsPackage(Repo repo, bool reinstall, bool allowSkipped) =>
+        (allowSkipped || !repo.IsOfferedVersionSkipped) && (reinstall || !repo.IsUpToDate && repo.Tag.Length > 0) && !repo.IsDownloadOnly
         && (InstallationManager.CanInstallDebianPackages && Path.GetExtension(repo.SelectedAssetName).Equals(".deb", StringComparison.OrdinalIgnoreCase)
             || InstallationManager.CanInstallArchPackages && InstallationManager.IsArchPackageFile(repo.SelectedAssetName));
 }

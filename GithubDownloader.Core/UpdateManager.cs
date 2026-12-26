@@ -3,7 +3,7 @@ using GithubDownloader.Core.Operations;
 using GithubDownloader.Core.Installation.Launchers;
 using GithubDownloader.Core.Installation;
 using GithubDownloader.Core.History;
-using GithubDownloader.Core.GitHub;
+using GithubDownloader.Core.Providers;
 using GithubDownloader.Core.Downloads;
 using GithubDownloader.Core.Configuration;
 using System.Collections.ObjectModel;
@@ -45,9 +45,26 @@ public static class UpdateManager
         remove => Catalog.ListChanged -= value;
     }
 
-    private static ReleaseService Releases => new(url => Api.GetRequest(url, AccessToken.Lookup() ?? ""));
-    public static Task<Repo?> AddRepo(string repoUrl) => Releases.AddRepo(repoUrl);
-    public static Task<Repo?> AddRepo(string publisherName, string repoName) => Releases.AddRepo(publisherName, repoName);
+    private static Task<HttpResponseMessage?> RequestAsync(string url) => Api.GetRequest(url, AccessToken.For(url));
+    private static ReleaseService Releases => new(RequestAsync);
+
+    /// <summary>Servers whose platform is known from tracked repositories and saved access tokens.</summary>
+    private static List<ProviderInstance> KnownServers()
+    {
+        lock (RepositoriesLock)
+            return Repos.Select(RepositoryAddress.Of).OfType<RepositoryAddress>().Select(address => address.Instance)
+                .Concat(AccessToken.Servers).Distinct().ToList();
+    }
+
+    /// <inheritdoc cref="ReleaseService.AddRepo(string, ProviderKind?, IReadOnlyCollection{ProviderInstance}?)"/>
+    public static Task<Repo> AddRepo(string link, ProviderKind? provider = null) => Releases.AddRepo(link, provider, KnownServers());
+    public static Task<Repo> AddRepo(string owner, string name, ProviderKind? provider, string? server) =>
+        Releases.AddRepo(owner, name, provider, server, KnownServers());
+
+    /// <summary>Finds out which platform runs at an address. Throws the same exceptions as <see cref="AddRepo(string, ProviderKind?)"/>.</summary>
+    public static Task<ProviderInstance> FindServerAsync(string address, ProviderKind? provider = null) =>
+        new RepositoryLocator(RequestAsync, KnownServers()).FindInstanceAsync(address, provider);
+
     public static Task UpdateRepoDetails(IEnumerable<Repo> repos) => Releases.UpdateRepoDetails(repos);
     public static Task<bool> SearchForUpdates(IEnumerable<Repo> repos, Action<string> statusText) => Releases.SearchForUpdates(repos, statusText);
     public static Task<bool> SearchForUpdates(Repo repo, Action<string> statusText, bool multiDownload = false) => Releases.SearchForUpdates(repo, statusText, multiDownload);
@@ -85,17 +102,17 @@ public static class UpdateManager
 
     private static RepositoryOperations CreateOperations(InstallationContext? installation) => new(OperationHistory.Store, SelfUpdate,
         installation ?? InstallationContext.Terminal,
-        new RepositoryDownloads(OperationHistory.Store, () => AccessToken.Lookup() ?? ""));
+        new RepositoryDownloads(OperationHistory.Store, AccessToken.For));
     internal static Task<bool> RunBatchAsync(IEnumerable<Repo> repos, Action<string> statusText,
         Action<string> progressText, bool force, bool downloadOnly,
         Func<string, string, IProgress<double>, Task>? downloadFile = null,
         Func<Asset, Task<bool>>? installAsset = null, string? cachePath = null,
         Action<Repo, HistoryStatus>? completed = null, bool respectExclusions = true,
         Action<DownloadProgress>? transferProgress = null,
-        Func<IReadOnlyList<Asset>, Task<bool>>? installDebianAssets = null, CancellationToken cancellationToken = default,
+        Func<IReadOnlyList<Asset>, Task<bool>>? installPackages = null, CancellationToken cancellationToken = default,
         Func<string, IReadOnlyList<string>, Task<string?>>? selectArchiveExecutable = null, Action<OperationProgress>? operationProgress = null, InstallationContext? installation = null) =>
         CreateOperations(installation).RunBatchAsync(repos, statusText, progressText, force, downloadOnly, downloadFile, installAsset,
-            cachePath, completed, respectExclusions, transferProgress, installDebianAssets, cancellationToken, selectArchiveExecutable, operationProgress);
+            cachePath, completed, respectExclusions, transferProgress, installPackages, cancellationToken, selectArchiveExecutable, operationProgress);
 
     internal static Task<HistoryStatus> RunRepositoryAsync(Repo repo, Action<string> statusText,
         Action<string> progressText, bool force = false, bool downloadOnly = false,

@@ -71,7 +71,7 @@ public sealed class SystemUnitsTests : IDisposable
     public async Task TheResultIsRecordedAfterTheCallerWasKilled(int exitCode)
     {
         if (!UseUserManager()) return;
-        Repo repo = new() { Url = "https://example.org/" + Guid.NewGuid().ToString("N"), Name = "owner/app", CurrentInstallTag = "v1", Tag = "v2" };
+        Repo repo = new() { Id = "r" + Guid.NewGuid().ToString("N")[..8], Url = "https://example.org/app", Name = "owner/app", CurrentInstallTag = "v1", Tag = "v2" };
         UpdateManager.Repos.Add(repo);
         string job = Guid.NewGuid().ToString("N")[..8];
         try
@@ -82,7 +82,7 @@ public sealed class SystemUnitsTests : IDisposable
             {
                 JobScope.Enter(job, "web");
                 history = OperationHistory.Store.Begin(HistoryAction.Update, repo);
-                PendingInstallation.Save(unit, [new PendingPackage(repo.Url, "v2", "", "app")]);
+                PendingInstallation.Save(unit, [new PendingPackage(repo.Id, "v2", "", "app")]);
             });
             using Process caller = Process.Start(SystemUnits.Wrap(Command("/bin/sh", "-c", $"echo start; sleep 1.5; echo end; exit {exitCode}"), unit))!;
             while (!File.Exists(SystemUnits.LogPath(unit))) await Task.Delay(20);

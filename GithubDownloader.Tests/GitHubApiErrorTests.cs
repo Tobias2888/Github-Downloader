@@ -1,4 +1,4 @@
-using GithubDownloader.Core.GitHub;
+using GithubDownloader.Core.Providers;
 using System.Net;
 using GithubDownloader.Core;
 using GithubDownloader.Core.Models;
@@ -15,7 +15,7 @@ public sealed class GitHubApiErrorTests
         response.Headers.Add("x-ratelimit-remaining", "0");
         response.Headers.Add("x-ratelimit-limit", "60");
         response.Headers.Add("x-ratelimit-reset", "1793831049");
-        string error = await GitHubApiError.DescribeAsync(response);
+        string error = await ProviderError.DescribeAsync(response, ProviderInstance.GitHub);
         Assert.Contains("rate limit exceeded (HTTP 403; 0 of 60 requests remaining)", error);
         DateTimeOffset reset = DateTimeOffset.FromUnixTimeSeconds(1793831049).ToLocalTime();
         Assert.Contains($"Retry after {reset:yyyy-MM-dd HH:mm:ss zzz} (local time)", error);
@@ -31,7 +31,7 @@ public sealed class GitHubApiErrorTests
         response.Headers.Add("x-ratelimit-remaining", "0");
         response.Headers.Add("x-ratelimit-reset", "1793831049");
         response.Headers.Add("Retry-After", "120");
-        string error = await GitHubApiError.DescribeAsync(response);
+        string error = await ProviderError.DescribeAsync(response, ProviderInstance.GitHub);
         Assert.Contains("rate limit exceeded", error);
         Assert.Contains("Retry after 120 seconds", error);
         Assert.DoesNotContain("local time", error);
@@ -45,7 +45,7 @@ public sealed class GitHubApiErrorTests
             Content = new StringContent("{\"message\":\"You have exceeded a secondary rate limit. private-marker\"}")
         };
         response.Headers.Add("x-ratelimit-remaining", "4999");
-        string error = await GitHubApiError.DescribeAsync(response);
+        string error = await ProviderError.DescribeAsync(response, ProviderInstance.GitHub);
         Assert.Contains("rate limit exceeded", error);
         Assert.Contains("Wait at least one minute", error);
         Assert.DoesNotContain("private-marker", error);
@@ -59,7 +59,7 @@ public sealed class GitHubApiErrorTests
         using HttpResponseMessage response = new(HttpStatusCode.Forbidden);
         response.Headers.Add("x-ratelimit-remaining", "0");
         response.Headers.Add("x-ratelimit-reset", reset);
-        string error = await GitHubApiError.DescribeAsync(response);
+        string error = await ProviderError.DescribeAsync(response, ProviderInstance.GitHub);
         Assert.Contains("rate limit exceeded", error);
         Assert.Contains("Wait at least one minute", error);
     }
@@ -72,7 +72,7 @@ public sealed class GitHubApiErrorTests
     public async Task OtherHttpFailuresHaveSpecificAdvice(HttpStatusCode status, string expected)
     {
         using HttpResponseMessage response = new(status) { Content = new StringContent("not JSON: private-marker") };
-        string error = await GitHubApiError.DescribeAsync(response);
+        string error = await ProviderError.DescribeAsync(response, ProviderInstance.GitHub);
         Assert.Contains(expected, error);
         Assert.Contains($"HTTP {(int)status}", error);
         Assert.DoesNotContain("rate limit exceeded", error);
@@ -102,7 +102,7 @@ public sealed class GitHubApiErrorTests
     [Fact]
     public async Task MissingResponseExplainsConnectionOrTimeout()
     {
-        string error = await GitHubApiError.DescribeAsync(null);
+        string error = await ProviderError.DescribeAsync(null, ProviderInstance.GitHub);
         Assert.Contains("No response", error);
         Assert.Contains("timed out", error);
     }

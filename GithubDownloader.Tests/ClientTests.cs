@@ -57,7 +57,7 @@ public sealed class ClientTests
         foreach (string[] args in new[] { new[] { "check" }, ["check", "0"], ["update", "--all"], ["update", "0"] })
         {
             (int code, string _, string error) = await daemon.RunCliAsync(args);
-            Assert.True(code == 1, $"{string.Join(' ', args)} returned {code}: {error}");
+            Assert.True(code == 4, $"{string.Join(' ', args)} returned {code}: {error}");
             Assert.Contains("Failed to check releases for owner/one", error);
         }
     }
@@ -89,7 +89,7 @@ public sealed class ClientTests
         Assert.Equal("v1", repo.TargetTag);
         Assert.Equal("*linux*", repo.AssetRule);
 
-        Assert.Equal(2, (await daemon.RunCliAsync("remove", "2")).ExitCode);
+        Assert.Equal(3, (await daemon.RunCliAsync("remove", "2")).ExitCode);
         Assert.Equal(0, (await daemon.RunCliAsync("remove", "0")).ExitCode);
         Assert.Equal("owner/two", Assert.Single(await client.GetRepositoriesAsync()).Name);
 
