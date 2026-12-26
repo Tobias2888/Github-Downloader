@@ -73,6 +73,15 @@ Function ${UN}WaitForPrograms
     Abort
   ${Loop}
 
+  ${Do}
+    !insertmacro CheckRunning "$INSTDIR\ghd.exe" $1
+    ${If} $1 == "0"
+      ${ExitDo}
+    ${EndIf}
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "ghd is running in a terminal. Wait until it is finished or press Ctrl+C there, then click Retry." IDRETRY +2
+    Abort
+  ${Loop}
+
   StrCpy $2 0
   ${Do}
     !insertmacro CheckRunning "$INSTDIR\daemon\ghd-daemon.exe" $1
@@ -96,7 +105,9 @@ FunctionEnd
 !insertmacro DefineWaitForPrograms ""
 !insertmacro DefineWaitForPrograms "un."
 
+!ifndef HEADLESS
 Function LaunchInstalledApp
   ; Use the desktop shell to open the app with the signed-in user's permissions.
   ExecShell "open" "$WINDIR\explorer.exe" '"$INSTDIR\${EXE}"'
 FunctionEnd
+!endif

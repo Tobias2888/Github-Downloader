@@ -34,7 +34,7 @@ public sealed class WindowsSelfUpdateTests : IDisposable
     {
         Repo repo = OwnRepository();
         string executable = Path.Combine(_root, "daemon", "ghd-daemon.exe");
-        // A daemon without the desktop app next to it did not come from the installer.
+        // A daemon without the other programs next to it did not come from the installer.
         Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, executable));
         File.WriteAllText(Path.Combine(_root, "Github-Downloader.exe"), "");
         Assert.True(WindowsSelfUpdate.ShouldHandle(repo, true, Path.Combine(_root, "ghd-daemon.exe")));
@@ -48,6 +48,22 @@ public sealed class WindowsSelfUpdateTests : IDisposable
         Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, executable));
         repo = OwnRepository("github-downloader.zip");
         Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, executable));
+    }
+
+    [Fact]
+    public void TheVersionWithoutTheDesktopAppUpdatesItselfWithItsOwnInstaller()
+    {
+        Repo repo = OwnRepository("Github-Downloader-Windows-Headless-x64-4.0.0.exe");
+        string executable = Path.Combine(_root, "daemon", "ghd-daemon.exe");
+        Assert.False(WindowsSelfUpdate.ShouldHandle(repo, true, executable));
+
+        File.WriteAllText(Path.Combine(_root, "ghd.exe"), "");
+
+        Assert.True(WindowsSelfUpdate.ShouldHandle(repo, true, executable));
+        Assert.Equal(_root, WindowsSelfUpdate.FindInstallation(executable));
+        Assert.DoesNotContain("finish page", WindowsSelfUpdate.StartedMessage(executable));
+        File.WriteAllText(Path.Combine(_root, "Github-Downloader.exe"), "");
+        Assert.Contains("finish page", WindowsSelfUpdate.StartedMessage(executable));
     }
 
     [Fact]

@@ -15,14 +15,13 @@ OSX_X64_PUBLISH_DIR="./github-downloader-osx-x64"
 OSX_ARM64_PUBLISH_DIR="./github-downloader-osx-arm64"
 WIN_X64_PUBLISH_DIR="./win-x64"
 WIN_ARM64_PUBLISH_DIR="./win-arm64"
-NSI_FILE_X64="./win-x64.nsi"
-NSI_FILE_ARM64="./win-arm64.nsi"
+WINDOWS_INSTALLER="./windows-installer.nsi"
 # Templates of the Linux packages; @NAME@ is replaced while building.
 TEMPLATES="./linux"
 
 show_title "Preparing release version"
 VERSION_PROPS="../Directory.Build.props"
-for file in "$VERSION_PROPS" "$NSI_FILE_X64" "$NSI_FILE_ARM64" "$TEMPLATES/package-scripts.sh"; do
+for file in "$VERSION_PROPS" "$WINDOWS_INSTALLER" "$TEMPLATES/package-scripts.sh"; do
     if [ ! -f "$file" ]; then
         echo "Not found: $file"
         exit 1
@@ -41,9 +40,8 @@ if [[ ! "$NEW_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     exit 1
 fi
 
-show_title "Updating application and installer versions to $NEW_VERSION"
+show_title "Updating application version to $NEW_VERSION"
 sed -i "s|<Version>[^<]*</Version>|<Version>$NEW_VERSION</Version>|" "$VERSION_PROPS"
-sed -i "s/^\(!define VERSION\s\+\)\"[^\"]\+\"/\1\"$NEW_VERSION\"/" "$NSI_FILE_X64" "$NSI_FILE_ARM64"
 
 BUILD_ROOT=$(mktemp -d)
 trap 'rm -rf "$BUILD_ROOT"' EXIT
@@ -146,11 +144,27 @@ build_linux_packages() {
     done
 }
 
-# The desktop app with the daemon in a folder of its own, for systems without our packages.
-publish_desktop() {
+# For systems without our packages: every program is one file, and the daemon has a folder of its own.
+# publish_full_and_headless <runtime> <folder of the version with the desktop app> <folder of the one without>
+publish_full_and_headless() {
+    publish GithubDownloader.Cli "$1" "$3" true
+    publish GithubDownloader.Daemon "$1" "$3/daemon" true
     clear_output "$2"
     publish GithubDownloader.Desktop "$1" "$2" true
-    publish GithubDownloader.Daemon "$1" "$2/daemon" true
+    add_program "$3" "$2"
+}
+
+# build_windows_installer <folder with the programs> <file name> [option for makensis]
+build_windows_installer() {
+    show_title "Building Windows installer: $2"
+    makensis "-DVERSION=$NEW_VERSION" "-DSOURCE=$1" "-DOUTPUT=release-assets/$2" ${3:+"$3"} "$WINDOWS_INSTALLER"
+}
+
+# build_macos_archive <folder with the programs> <file name>
+build_macos_archive() {
+    local archive="$PWD/release-assets/$2"
+    show_title "Creating macOS archive: $2"
+    (cd "$(dirname "$1")" && zip -r "$archive" "$(basename "$1")")
 }
 
 show_title "Clearing previous release assets"
@@ -158,25 +172,27 @@ rm -rf release-assets/*
 
 build_linux_packages linux-x64 amd64 x86_64
 build_linux_packages linux-arm64 arm64 aarch64
-publish_desktop linux-x64 "$APPIMAGE_PACKAGE_DIR/usr/bin"
-publish_desktop osx-x64 "$OSX_X64_PUBLISH_DIR"
-publish_desktop osx-arm64 "$OSX_ARM64_PUBLISH_DIR"
-publish_desktop win-x64 "$WIN_X64_PUBLISH_DIR"
-publish_desktop win-arm64 "$WIN_ARM64_PUBLISH_DIR"
+clear_output "$APPIMAGE_PACKAGE_DIR/usr/bin"
+publish GithubDownloader.Desktop linux-x64 "$APPIMAGE_PACKAGE_DIR/usr/bin" true
+publish GithubDownloader.Daemon linux-x64 "$APPIMAGE_PACKAGE_DIR/usr/bin/daemon" true
+publish_full_and_headless osx-x64 "$OSX_X64_PUBLISH_DIR" "$BUILD_ROOT/github-downloader-headless-macos-x64"
+publish_full_and_headless osx-arm64 "$OSX_ARM64_PUBLISH_DIR" "$BUILD_ROOT/github-downloader-headless-macos-arm64"
+publish_full_and_headless win-x64 "$WIN_X64_PUBLISH_DIR" "$BUILD_ROOT/headless-win-x64"
+publish_full_and_headless win-arm64 "$WIN_ARM64_PUBLISH_DIR" "$BUILD_ROOT/headless-win-arm64"
 
 show_title "Building AppImage (linux-x64)"
 ARCH=x86_64 ./AppImage-appimagetool.AppImage "$APPIMAGE_PACKAGE_DIR"
 mv ./Github_Downloader-x86_64.AppImage release-assets/Github_Downloader-x86_64.AppImage
 
-show_title "Building Windows installer (win-x64)"
-makensis win-x64.nsi
-show_title "Building Windows installer (win-arm64)"
-makensis win-arm64.nsi
-
-show_title "Creating macOS archive (osx-x64)"
-zip -r release-assets/github-downloader-osx-x64.zip "$OSX_X64_PUBLISH_DIR"
-show_title "Creating macOS archive (osx-arm64)"
-zip -r release-assets/github-downloader-osx-arm64.zip "$OSX_ARM64_PUBLISH_DIR"
+# GitHub sorts these names, ignoring case, and installed versions without an asset rule remember a file by its position
+# in that order. The names of the headless versions keep the positions of the other files, so an update finds the right
+# one. WindowsSelfUpdate.cs also knows the names of the Windows installers.
+for arch in x64 arm64; do
+    build_windows_installer "./win-$arch" "Github-Downloader-Setup-$arch-$NEW_VERSION.exe"
+    build_windows_installer "$BUILD_ROOT/headless-win-$arch" "Github-Downloader-Windows-Headless-$arch-$NEW_VERSION.exe" -DHEADLESS
+    build_macos_archive "./github-downloader-osx-$arch" "github-downloader-osx-$arch.zip"
+    build_macos_archive "$BUILD_ROOT/github-downloader-headless-macos-$arch" "Github_Downloader_Headless-macos-$arch.zip"
+done
 
 printf "\nBuild Finished. Press Enter to exit"
 read -r _ || true

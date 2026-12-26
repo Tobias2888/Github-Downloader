@@ -5,13 +5,16 @@ using GithubDownloader.Core.Models;
 namespace GithubDownloader.Core.Installation;
 
 /// <summary>
-/// Updates the Windows app with its own installer. Runs in the daemon, which ends last: the installer waits for the
+/// Updates the Windows versions, with and without the desktop app, with their own installers. Runs in the daemon, which ends last: the installer waits for the
 /// process that started it, and the daemon waits for its clients.
 /// </summary>
 public sealed class WindowsSelfUpdate
 {
     private const string DesktopProgram = "Github-Downloader.exe";
+    private const string CliProgram = "ghd.exe";
     private const string DaemonProgram = "ghd-daemon.exe";
+    // As named in build-releases.sh: the version with the desktop app and the one without it.
+    private static readonly string[] InstallerPrefixes = ["Github-Downloader-Setup-", "Github-Downloader-Windows-Headless-"];
     private static readonly string StagingRoot = Path.Combine(FileManager.AppdataPath, "self-update");
 
     public bool ShutdownRequested { get; private set; }
@@ -22,13 +25,18 @@ public sealed class WindowsSelfUpdate
     internal static bool ShouldHandle(Repo repo, bool windows, string? processPath)
         => windows && FindInstallation(processPath) is not null && IsOwnInstaller(repo);
 
-    /// <summary>The folder with the desktop app that this daemon belongs to, or null if it was not installed by the installer.</summary>
+    internal static string StartedMessage(string? processPath) => "Installer started. GitHub Downloader will exit to complete its update. "
+        + (FindInstallation(processPath) is string folder && File.Exists(Path.Combine(folder, DesktopProgram))
+            ? "Leave 'Open GitHub Downloader' checked on the finish page to reopen it." : "Use it again when setup has finished.");
+
+    /// <summary>The folder with the programs that this daemon belongs to, or null if it was not installed by the installer.</summary>
     internal static string? FindInstallation(string? processPath)
     {
         if (!string.Equals(Path.GetFileName(processPath), DaemonProgram, StringComparison.OrdinalIgnoreCase)) return null;
         string directory = Path.GetDirectoryName(processPath)!;
         return new[] { directory, Path.GetDirectoryName(directory) }
-            .FirstOrDefault(folder => folder is not null && File.Exists(Path.Combine(folder, DesktopProgram)));
+            .FirstOrDefault(folder => folder is not null
+                && (File.Exists(Path.Combine(folder, DesktopProgram)) || File.Exists(Path.Combine(folder, CliProgram))));
     }
 
     internal static bool IsOwnInstaller(Repo repo)
@@ -38,7 +46,7 @@ public sealed class WindowsSelfUpdate
             && url.Host.Equals("api.github.com", StringComparison.OrdinalIgnoreCase)
             && url.AbsolutePath.TrimEnd('/').Equals("/repos/Tobias2888/Github-Downloader/releases/latest",
                 StringComparison.OrdinalIgnoreCase)
-            && repo.SelectedAssetName.StartsWith("Github-Downloader-Setup-", StringComparison.OrdinalIgnoreCase)
+            && InstallerPrefixes.Any(prefix => repo.SelectedAssetName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             && repo.SelectedAssetName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
 
     internal static Repo[] OrderRepositories(IEnumerable<Repo> repositories, bool downloadOnly,

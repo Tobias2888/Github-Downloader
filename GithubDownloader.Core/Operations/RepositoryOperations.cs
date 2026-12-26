@@ -289,7 +289,7 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
                     if (installAsset is null && asset.LocalSourcePath is null && WindowsSelfUpdate.IsSelfUpdate(asset.Repo))
                     {
                         _selfUpdate.Launch(asset.TempAssetPath);
-                        progressText("Installer started. GitHub Downloader will exit to complete its update. Leave 'Open GitHub Downloader' checked on the finish page to reopen it.");
+                        progressText(WindowsSelfUpdate.StartedMessage(Environment.ProcessPath));
                         history.Complete(HistoryOutcome.InstallerLaunched);
                         return true;
                     }

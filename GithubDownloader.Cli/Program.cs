@@ -24,6 +24,7 @@ public static class Program
 
     private static async Task<int> RunAsync(string[] args)
     {
+        WindowsConsole.Prepare();
         // Help and version need no state; answering them early also keeps them from touching the shared cache.
         if (args.Length == 0 || args[0] is "-h" or "--help")
         {
@@ -36,6 +37,8 @@ public static class Program
             Console.WriteLine(AppInfo.Version);
             return CliArgs.Success;
         }
+
+        if (args[0] == WindowsPath.Command) return WindowsPath.Execute(args, Console.Error);
 
         // A script that asked for JSON also gets it if its options are wrong.
         CliOutput rejected = new(Console.Out, Console.Error, args.Contains("--json"));
@@ -407,7 +410,7 @@ public static class Program
                             crash-reports server (address)|default - Send to your own Crashdesk server (its crash report address), or the built-in one
                             crash-reports - Show what is sent and where
                             daemon status - Show whether the background service runs, its web address and its jobs
-                            daemon web on|off - Turn the web UI on or off
+                            daemon web on|off - Turn the web UI on or off (only with the Linux packages, like the next three)
                             daemon port (port) - Change the port of the web UI
                             daemon access local|network - Allow the web UI from this computer only, or from the network
                             daemon mode [user|server] - Show the mode, or run one service for the whole computer (needs sudo)

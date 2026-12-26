@@ -61,7 +61,7 @@ internal static class ArgHistory
                 foreach (HistoryEntry entry in page.Entries)
                     output.WriteLine($"{entry.StartedAt.ToLocalTime():yyyy-MM-dd HH:mm:ss} | " +
                         $"{entry.DisplayName} | {entry.Action} | " +
-                        $"{entry.FromVersion} → {entry.ToVersion} | {entry.Status} | {entry.Summary}");
+                        $"{entry.FromVersion} -> {entry.ToVersion} | {entry.Status} | {entry.Summary}");
                 output.WriteLine($"Showing {page.Entries.Count} of {page.Total} entries.");
             }
             return 0;

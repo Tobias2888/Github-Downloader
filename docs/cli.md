@@ -118,7 +118,7 @@ ghd update "$id" --dry-run && read -rp "Continue? [y/N] " answer && [ "$answer" 
 
 ## Background service
 
-The desktop app, `ghd` and the web UI all work through one background service, so they can be used at the same time and show the same state. `ghd` starts it when needed.
+The desktop app, `ghd` and the web UI all work through one background service, so they can be used at the same time and show the same state. `ghd` starts it when needed. The web UI and server mode are only available with the [Linux packages](installation.md#linux-packages).
 
 ```bash
 ghd daemon status                 # version, mode, web address, running operations
