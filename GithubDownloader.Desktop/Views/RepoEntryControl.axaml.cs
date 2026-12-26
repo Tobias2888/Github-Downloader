@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
@@ -28,7 +29,11 @@ public partial class RepoEntryControl : UserControl
         _mainViewModel = ((App)Application.Current!).MainViewModel;
         _repoDetailsViewModel = ((App)Application.Current!).RepoDetailsViewModel;
         DataContextChanged += (_, _) => BindRepo(DataContext as Repo);
+        ShowLauncherButtons(null, false);
         BindRepo(DataContext as Repo);
+        AttachedToVisualTree += (_, _) => BindRepo(DataContext as Repo);
+        // Repositories live as long as the app: they would keep this row, and with it the whole window, in memory.
+        DetachedFromVisualTree += (_, _) => ObserveRepo(null);
     }
 
     private void InitializeComponent()
@@ -57,12 +62,18 @@ public partial class RepoEntryControl : UserControl
         _mainViewModel.SwitchPage(ViewNames.RepoDetails);
     }
 
-    private void UpdateLauncherButtons()
+    private async Task UpdateLauncherButtonsAsync(Repo? repo)
     {
-        bool isRepository = DataContext is Repo;
-        bool available = DataContext is Repo repo && RepoAppRuntime.CanOpen(repo);
+        ShowLauncherButtons(repo, repo is not null && RepoAppRuntime.CouldOpen(repo));
+        if (repo is null || !OperatingSystem.IsLinux()) return;
+        bool available = await RepoAppRuntime.CanOpenAsync(repo);
+        if (ReferenceEquals(_boundRepo, repo)) ShowLauncherButtons(repo, available);
+    }
+
+    private void ShowLauncherButtons(Repo? repo, bool available)
+    {
         Button open = this.FindControl<Button>("BtnOpen")!;
-        open.IsVisible = OperatingSystem.IsLinux() && isRepository;
+        open.IsVisible = OperatingSystem.IsLinux() && repo is not null;
         open.IsEnabled = available;
         ToolTip.SetTip(open, available ? "Open installed app" : "No supported application-menu launcher is available.");
         this.FindControl<Button>("BtnLogs")!.IsVisible = OperatingSystem.IsLinux() && available;
@@ -70,10 +81,17 @@ public partial class RepoEntryControl : UserControl
 
     private void BindRepo(Repo? repo)
     {
+        // Setting the data and attaching the row both end up here.
+        if (ReferenceEquals(_boundRepo, repo)) return;
+        ObserveRepo(repo);
+        _ = UpdateLauncherButtonsAsync(repo);
+    }
+
+    private void ObserveRepo(Repo? repo)
+    {
         if (_boundRepo is not null) _boundRepo.PropertyChanged -= RepoOnPropertyChanged;
         _boundRepo = repo;
         if (_boundRepo is not null) _boundRepo.PropertyChanged += RepoOnPropertyChanged;
-        UpdateLauncherButtons();
     }
 
     private void RepoOnPropertyChanged(object? sender, PropertyChangedEventArgs e)

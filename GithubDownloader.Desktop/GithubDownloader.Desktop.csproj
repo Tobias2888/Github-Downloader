@@ -9,6 +9,8 @@
         <ApplicationManifest>app.manifest</ApplicationManifest>
         <!-- For Windows: Explorer, shortcuts and the taskbar. resources/icon.png on a dark tile, visible on light backgrounds. -->
         <ApplicationIcon>icon.ico</ApplicationIcon>
+        <!-- Saves the memory for measuring code that runs often. -->
+        <TieredPGO>false</TieredPGO>
         <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     </PropertyGroup>
 

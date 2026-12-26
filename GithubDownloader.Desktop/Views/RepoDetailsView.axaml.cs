@@ -43,6 +43,15 @@ public partial class RepoDetailsView : UserControl
         _mainViewModel = ((App)Application.Current!).MainViewModel;
         _repoDetailsViewModel = ((App)Application.Current!).RepoDetailsViewModel;
         DataContext = _repoDetailsViewModel;
+        // Repositories live as long as the app and would keep this page in memory.
+        DetachedFromVisualTree += (_, _) => ObserveRepo(null);
+    }
+
+    private void ObserveRepo(Repo? repo)
+    {
+        if (_observedRepo is not null) _observedRepo.PropertyChanged -= Repo_OnPropertyChanged;
+        _observedRepo = repo;
+        if (_observedRepo is not null) _observedRepo.PropertyChanged += Repo_OnPropertyChanged;
     }
 
     private void Control_OnLoaded(object? sender, RoutedEventArgs e)
@@ -50,9 +59,7 @@ public partial class RepoDetailsView : UserControl
         if (_repoDetailsViewModel.Repo is not Repo repo) return;
         if (Design.IsDesignMode) return;
         
-        if (_observedRepo is not null) _observedRepo.PropertyChanged -= Repo_OnPropertyChanged;
-        _observedRepo = repo;
-        if (_observedRepo is not null) _observedRepo.PropertyChanged += Repo_OnPropertyChanged;
+        ObserveRepo(repo);
         UpdateDownloadSettingsVisibility();
         
         TbxDownloadPath.DataContext = repo;

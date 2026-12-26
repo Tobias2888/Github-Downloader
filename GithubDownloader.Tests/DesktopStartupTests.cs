@@ -100,5 +100,45 @@ public sealed class DesktopStartupTests
         }, CancellationToken.None);
     }
 
+    [Fact]
+    public async Task RepositoryRowOffersToOpenTheAppOnceItsLauncherIsFound()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        string id = "ghd-row-test-" + Guid.NewGuid().ToString("N");
+        string? dataHome = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+        DirectoryInfo data = Directory.CreateTempSubdirectory("ghd-row-test-");
+        try
+        {
+            string applications = Directory.CreateDirectory(Path.Combine(data.FullName, "applications")).FullName;
+            File.WriteAllText(Path.Combine(applications, id + ".desktop"), "[Desktop Entry]\nType=Application\nName=Test\nExec=/bin/sh\n");
+            Environment.SetEnvironmentVariable("XDG_DATA_HOME", data.FullName);
+            await _application.Dispatch(async () =>
+            {
+                Assert.True(await OffersToOpenAsync(new Repo { Id = "row-test-with", Name = "with/launcher", Url = "https://api.github.com/repos/with/launcher", InstalledAppImageId = id }, expected: true));
+                Assert.False(await OffersToOpenAsync(new Repo { Id = "row-test-without", Name = "without/launcher", Url = "https://api.github.com/repos/without/launcher", InstalledAppImageId = id + "-missing" }, expected: false));
+            }, CancellationToken.None);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("XDG_DATA_HOME", dataHome);
+            data.Delete(recursive: true);
+        }
+    }
+
+    private static async Task<bool> OffersToOpenAsync(Repo repo, bool expected)
+    {
+        RepoEntryControl row = new() { DataContext = repo };
+        Window window = new() { Content = row };
+        window.Show();
+        Button open = row.FindControl<Button>("BtnOpen")!;
+        Button logs = row.FindControl<Button>("BtnLogs")!;
+        for (int attempt = 0; attempt < (expected ? 250 : 15) && !open.IsEnabled; attempt++) await Task.Delay(20);
+        Assert.True(open.IsVisible);
+        Assert.Equal(open.IsEnabled, logs.IsVisible);
+        bool offered = open.IsEnabled;
+        window.Close();
+        return offered;
+    }
+
     private static string NewInstanceName() => "ghd-startup-test-" + Guid.NewGuid().ToString("N");
 }

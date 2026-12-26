@@ -3,6 +3,8 @@ using GithubDownloader.Desktop;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
+using GithubDownloader.Core.Models;
+using System.Runtime.CompilerServices;
 using System.IO.Pipes;
 using GithubDownloader.Desktop.Services;
 using Xunit;
@@ -149,5 +151,58 @@ public class DesktopActivationWindowTests
                 app.MainViewModel.AppSettings.WindowState = originalState;
             }
         }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ClosingToTheTrayReleasesTheWindowAndOpeningRestoresItsSize()
+    {
+        await _application.Dispatch(async () =>
+        {
+            App app = Assert.IsAssignableFrom<App>(Application.Current);
+            WindowState originalState = app.MainViewModel.AppSettings.WindowState;
+            MainWindow? originalWindow = app.MainWindow;
+            Repo repo = new() { Name = "cached/repository", Url = "https://api.github.com/repos/cached/repository" };
+            app.MainWindow = null;
+            app.MainViewModel.AppSettings.WindowState = WindowState.Normal;
+            app.Session.Repos.Add(repo);
+            try
+            {
+                WeakReference closed = await OpenAndCloseAsync(app);
+                Assert.Null(app.MainWindow);
+                // The repository outlives the window and must not hold on to it.
+                for (int attempt = 0; attempt < 50 && closed.IsAlive; attempt++)
+                {
+                    await Task.Delay(20);
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                }
+                Assert.False(closed.IsAlive);
+
+                app.ShowMainWindow();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                Assert.Equal(new Size(777, 555), app.MainWindow!.ClientSize);
+            }
+            finally
+            {
+                app.MainWindow?.Close();
+                app.MainWindow = originalWindow;
+                app.Session.Repos.Remove(repo);
+                app.MainViewModel.AppSettings.WindowState = originalState;
+            }
+        }, CancellationToken.None);
+    }
+
+    // A method of its own, so that no local variable keeps the window alive.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task<WeakReference> OpenAndCloseAsync(App app)
+    {
+        app.ShowMainWindow();
+        app.MainWindow!.Width = 777;
+        app.MainWindow.Height = 555;
+        app.MainWindow.UpdateLayout();
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        WeakReference window = new(app.MainWindow);
+        app.MainWindow.Close();
+        return window;
     }
 }

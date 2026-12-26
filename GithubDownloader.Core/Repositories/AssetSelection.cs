@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
@@ -61,10 +62,22 @@ public static class AssetSelection
     }
 
     // Whitespace separates globs; every inclusion must match, and exclusions always win.
-    public static bool Matches(string name, string rule) => CreateRuleMatcher(rule)(name);
+    public static bool Matches(string name, string rule) => GetRuleMatcher(rule)(name);
 
     public static List<string> FindMatches(IEnumerable<string> names, string rule)
-        => names.Where(CreateRuleMatcher(rule)).ToList();
+        => names.Where(GetRuleMatcher(rule)).ToList();
+
+    // Building a matcher takes many milliseconds, and the UI asks for every property of every repository.
+    private static readonly ConcurrentDictionary<string, Func<string, bool>> RuleMatchers = new(StringComparer.Ordinal);
+    private const int MaxRuleMatchers = 64;
+
+    private static Func<string, bool> GetRuleMatcher(string rule)
+    {
+        if (RuleMatchers.TryGetValue(rule, out Func<string, bool>? known)) return known;
+        // While a rule is being typed, every letter makes a new one.
+        if (RuleMatchers.Count >= MaxRuleMatchers) RuleMatchers.Clear();
+        return RuleMatchers.GetOrAdd(rule, CreateRuleMatcher);
+    }
 
     private static Func<string, bool> CreateRuleMatcher(string rule)
     {

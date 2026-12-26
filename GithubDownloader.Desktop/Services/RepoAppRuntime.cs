@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using GithubDownloader.Core.Models;
 
 namespace GithubDownloader.Desktop.Services;
@@ -10,7 +12,20 @@ internal static class RepoAppRuntime
 {
     private static readonly Dictionary<string, RepoAppLogSession> Sessions = [];
 
-    internal static bool CanOpen(Repo repo) => RepoDesktopEntry.Resolve(repo) is not null;
+    private static readonly Dictionary<string, bool> LastCanOpen = [];
+    // Every lookup may start the package manager.
+    private static readonly SemaphoreSlim Lookups = new(2);
+
+    /// <summary>What the last lookup said, so that a new page does not have to wait for its own. For the UI thread.</summary>
+    internal static bool CouldOpen(Repo repo) => LastCanOpen.GetValueOrDefault(repo.Id);
+
+    /// <summary>Looks for the app's launcher without holding up the UI. For the UI thread.</summary>
+    internal static async Task<bool> CanOpenAsync(Repo repo)
+    {
+        await Lookups.WaitAsync();
+        try { return LastCanOpen[repo.Id] = await Task.Run(() => RepoDesktopEntry.Resolve(repo) is not null); }
+        finally { Lookups.Release(); }
+    }
 
     internal static RepoAppLogSession? GetSession(Repo repo) => Sessions.GetValueOrDefault(repo.Id);
 

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using GithubDownloader.Core;
+using GithubDownloader.Core.Diagnostics;
 using GithubDownloader.Daemon.Hosting;
 using LoggerLib;
 
@@ -10,6 +11,9 @@ public sealed class DaemonLifetime(DaemonOptions options, JobQueue queue, EventH
 {
     /// <summary>Tells the service manager to start the daemon again.</summary>
     public const int RestartExitCode = 75;
+
+    /// <summary>How long after the last job or request unused memory is released; longer than a client waits between two requests.</summary>
+    private static readonly TimeSpan MemoryReleaseDelay = TimeSpan.FromSeconds(30);
 
     private readonly DateTime _programTime = ProgramTime();
     private volatile bool _restart;
@@ -45,6 +49,8 @@ public sealed class DaemonLifetime(DaemonOptions options, JobQueue queue, EventH
     {
         using PeriodicTimer timer = new(TimeSpan.FromMilliseconds(500));
         long nextCheck = 0;
+        // The start itself also leaves memory behind, so the first release needs no job or request.
+        long releasedAfterUse = -1;
         try
         {
             while (await timer.WaitForNextTickAsync(stoppingToken))
@@ -84,6 +90,12 @@ public sealed class DaemonLifetime(DaemonOptions options, JobQueue queue, EventH
                     _ = Logger.LogI("No client is connected and no job is running; exiting");
                     host.StopApplication();
                     return;
+                }
+                long lastUse = Volatile.Read(ref _lastUse);
+                if (lastUse != releasedAfterUse && TimeSpan.FromMilliseconds(Environment.TickCount64 - lastUse) >= MemoryReleaseDelay)
+                {
+                    releasedAfterUse = lastUse;
+                    await MemoryRelease.RunAsync();
                 }
             }
         }
