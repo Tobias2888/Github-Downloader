@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using GithubDownloader.Core.Models;
+using GithubDownloader.Core.Repositories;
 
 namespace GithubDownloader.Core.Installation.Archives;
 
@@ -12,6 +13,9 @@ internal static class RepositoryArchiveInstaller
 {
     internal static string GetInstallationDirectory(Repo repo)
     {
+        // The underscore cannot be part of a GitHub owner, so this never is the folder of one.
+        if (repo.Name.Contains('/') && !RepositoryNames.IsOnGitHub(repo.Name))
+            return Path.Combine(LocalApps.Store.AppsPath, "other_servers", RepositoryNames.ToFileName(repo.Name).ToLowerInvariant());
         if (!Regex.IsMatch(repo.Name, @"\A[A-Za-z0-9-]+/[A-Za-z0-9._-]+\z"))
             throw new IOException("The repository installation name is invalid.");
         string[] parts = repo.Name.ToLowerInvariant().Split('/');

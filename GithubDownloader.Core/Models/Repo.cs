@@ -1,3 +1,4 @@
+using GithubDownloader.Core.Providers;
 using GithubDownloader.Core.Repositories;
 using GithubDownloader.Core.Installation.Archives;
 using GithubDownloader.Core.Installation;
@@ -18,6 +19,23 @@ public class Repo : INotifyPropertyChanged, IJsonOnDeserializing, IJsonOnDeseria
     {
         AssetNames.CollectionChanged += AssetNamesOnCollectionChanged;
     }
+
+    private string _id = string.Empty;
+    /// <summary>Names this entry of the list for good. Assigned when the entry is added or first loaded.</summary>
+    public string Id
+    {
+        get => _id;
+        set
+        {
+            value ??= string.Empty;
+            if (_id == value) return;
+            _id = value;
+            OnPropertyChanged(nameof(Id));
+        }
+    }
+
+    /// <summary>The platform that hosts the repository. Configurations of older versions only contain GitHub.</summary>
+    public ProviderKind Provider { get; set; }
 
     private string _url = string.Empty;
     public required string Url 
@@ -180,7 +198,12 @@ public class Repo : INotifyPropertyChanged, IJsonOnDeserializing, IJsonOnDeseria
     public bool HasNoAssetRuleMatches => HasAssetRule && AssetRuleMatches.Count == 0;
 
     [JsonIgnore]
-    public string AssetSelectionStatus => HasAssetRule
+    public string AssetSelectionStatus => AssetNote.Length > 0 ? $"{SelectionStatus} {AssetNote}" : SelectionStatus;
+
+    /// <summary>Why files of the release are missing from the list, or empty.</summary>
+    public string AssetNote { get; set; } = "";
+
+    private string SelectionStatus => HasAssetRule
         ? AssetRuleMatches.Count switch
         {
             0 => "No assets match this rule. Download blocked; change the rule or select a file manually.",
@@ -236,7 +259,7 @@ public class Repo : INotifyPropertyChanged, IJsonOnDeserializing, IJsonOnDeseria
             _tag = value;
             OnPropertyChanged(nameof(Tag));
             OnPropertyChanged(nameof(ReleaseStatus));
-            OnPropertyChanged(nameof(IsUpToDate));
+            OnUpdateStateChanged();
         }
     }
     
@@ -250,7 +273,7 @@ public class Repo : INotifyPropertyChanged, IJsonOnDeserializing, IJsonOnDeseria
             _currentInstallTag = value;
             OnPropertyChanged(nameof(CurrentInstallTag));
             OnPropertyChanged(nameof(CurrentVersion));
-            OnPropertyChanged(nameof(IsUpToDate));
+            OnUpdateStateChanged();
             OnPropertyChanged(nameof(CanUninstall));
             OnPropertyChanged(nameof(NeedsDebianPackageName));
             OnPropertyChanged(nameof(NeedsArchPackageName));
@@ -268,7 +291,7 @@ public class Repo : INotifyPropertyChanged, IJsonOnDeserializing, IJsonOnDeseria
             _lastDownloadTag = value;
             OnPropertyChanged(nameof(LastDownloadTag));
             OnPropertyChanged(nameof(CurrentVersion));
-            OnPropertyChanged(nameof(IsUpToDate));
+            OnUpdateStateChanged();
         }
     }
 
@@ -291,9 +314,48 @@ public class Repo : INotifyPropertyChanged, IJsonOnDeserializing, IJsonOnDeseria
     public string ReleaseChannel => IncludePrereleases ? "Stable releases and pre-releases" : "Stable releases only";
 
     [JsonIgnore]
-    public string ReleaseStatus => HasRelease ? $"Offered version: {Tag}"
+    public string ReleaseStatus => HasRelease ? Tag.Length > 0 ? $"Offered version: {Tag}" : "No release is known yet. Check for updates."
         : TargetTag != "latest" ? $"No published release found for tag '{TargetTag}'."
-        : $"No published releases available in channel: {ReleaseChannel}. Check for updates to refresh.";
+        : $"No published releases available in channel: {ReleaseChannel}{(SkippedTags.Count > 0 ? ", apart from skipped versions" : "")}. Check for updates to refresh.";
+
+    private List<string> _skippedTags = [];
+    /// <summary>Versions the user does not want to be offered.</summary>
+    public List<string> SkippedTags
+    {
+        get => _skippedTags;
+        set
+        {
+            if (value is null || _skippedTags.SequenceEqual(value)) return;
+            _skippedTags = value;
+            OnPropertyChanged(nameof(SkippedTags));
+            OnPropertyChanged(nameof(ReleaseStatus));
+            OnUpdateStateChanged();
+        }
+    }
+
+    /// <summary>
+    /// Whether the version is left out when the newest one is chosen. The installed version never is: otherwise
+    /// skipping it would offer an older one as an update.
+    /// </summary>
+    public bool IsSkipped(string tag) => tag != CurrentVersion && SkippedTags.Contains(tag);
+
+    /// <summary>
+    /// The offered version is a skipped one: it was chosen as a fixed version, or no check has run since it was
+    /// skipped. Only installed if the user confirms it.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsOfferedVersionSkipped => IsSkipped(Tag);
+
+    /// <summary>Whether there is a version to update to.</summary>
+    [JsonIgnore]
+    public bool HasUpdate => Tag.Length > 0 && !IsUpToDate && !IsOfferedVersionSkipped;
+
+    private void OnUpdateStateChanged()
+    {
+        OnPropertyChanged(nameof(IsUpToDate));
+        OnPropertyChanged(nameof(IsOfferedVersionSkipped));
+        OnPropertyChanged(nameof(HasUpdate));
+    }
 
     private void ClearOfferedRelease()
     {
@@ -455,7 +517,7 @@ public class Repo : INotifyPropertyChanged, IJsonOnDeserializing, IJsonOnDeseria
         OnPropertyChanged(nameof(SelectedAssetUrl));
         OnPropertyChanged(nameof(IsDownloadOnly));
         OnPropertyChanged(nameof(CurrentVersion));
-        OnPropertyChanged(nameof(IsUpToDate));
+        OnUpdateStateChanged();
         OnPropertyChanged(nameof(HasAssetRule));
         OnPropertyChanged(nameof(AssetRuleMatches));
         OnPropertyChanged(nameof(HasMultipleAssetRuleMatches));
@@ -557,13 +619,13 @@ public class Repo : INotifyPropertyChanged, IJsonOnDeserializing, IJsonOnDeseria
             OnPropertyChanged(nameof(AutoExtract));
             OnPropertyChanged(nameof(IsDownloadOnly));
             OnPropertyChanged(nameof(CurrentVersion));
-            OnPropertyChanged(nameof(IsUpToDate));
+            OnUpdateStateChanged();
         }
     }
 
     [JsonIgnore]
     public string ExtractionDirectory =>
-        Path.Combine(DownloadPath, string.IsNullOrEmpty(Name) ? "extracted" : Name.Replace('/', '-'));
+        Path.Combine(DownloadPath, string.IsNullOrEmpty(Name) ? "extracted" : RepositoryNames.ToFileName(Name));
 
     private bool _saveFileAnyway;
     public bool SaveFileAnyway
@@ -611,7 +673,7 @@ public class Repo : INotifyPropertyChanged, IJsonOnDeserializing, IJsonOnDeseria
 
     public override string ToString()
     {
-        return $"{Name} - " + (IsUpToDate ? CurrentVersion : "\x1b[38;2;255;165;0m" + CurrentVersion + " -> " + Tag + "\x1b[0m");
+        return $"{Name} - " + (!HasUpdate ? CurrentVersion : "\x1b[38;2;255;165;0m" + CurrentVersion + " -> " + Tag + "\x1b[0m");
     }
     
     public event PropertyChangedEventHandler? PropertyChanged;

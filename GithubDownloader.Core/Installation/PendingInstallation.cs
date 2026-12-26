@@ -8,7 +8,8 @@ using LoggerLib;
 namespace GithubDownloader.Core.Installation;
 
 /// <summary>One package of an installation that runs in its own system unit.</summary>
-internal sealed record PendingPackage(string RepoUrl, string Tag, string DebianPackage, string ArchPackage);
+/// <param name="RepoId">The entry it belongs to; several can have the same repository.</param>
+internal sealed record PendingPackage(string RepoId, string Tag, string DebianPackage, string ArchPackage);
 
 /// <summary>
 /// Remembers an installation while it runs, so that its result is recorded even if the daemon was stopped before the
@@ -62,7 +63,7 @@ public static class PendingInstallation
             {
                 foreach (PendingPackage package in record.Packages)
                 {
-                    if (UpdateManager.Repos.FirstOrDefault(repo => repo.Url == package.RepoUrl) is not Repo repo) continue;
+                    if (UpdateManager.Repos.FirstOrDefault(repo => repo.Id == package.RepoId) is not Repo repo) continue;
                     if (package.DebianPackage.Length > 0) repo.InstalledDebianPackage = package.DebianPackage;
                     if (package.ArchPackage.Length > 0) repo.InstalledArchPackage = package.ArchPackage;
                     repo.CurrentInstallTag = package.Tag;

@@ -56,11 +56,12 @@
         toast.className = `toast ${type}`;
         toast.textContent = message;
         container.appendChild(toast);
+        // Long messages say what to do, so there has to be time to read them.
         setTimeout(() => {
             toast.style.opacity = '0';
             toast.style.transition = 'opacity 0.3s ease';
             setTimeout(() => toast.remove(), 300);
-        }, 3500);
+        }, Math.max(3500, message.length * 60));
     }
 
     const ICONS = {
@@ -69,6 +70,7 @@
         delete: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
         update: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
         folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+        skip: '<circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>',
         arrow: '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
     };
 
@@ -76,27 +78,33 @@
         return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
     }
 
-    function iconButton(action, url, label, extraClass = '') {
-        return `<button class="btn-icon ${extraClass}" type="button" data-action="${action}" data-url="${escapeHtml(url)}" title="${label}" aria-label="${label}">${icon(action)}</button>`;
+    function iconButton(action, id, label, extraClass = '') {
+        return `<button class="btn-icon ${extraClass}" type="button" data-action="${action}" data-id="${escapeHtml(id)}" title="${label}" aria-label="${label}">${icon(action)}</button>`;
+    }
+
+    // Names outside GitHub start with their host and can have groups: gitlab.com/group/subgroup/project.
+    function splitName(name) {
+        const text = String(name || '');
+        const end = text.lastIndexOf('/');
+        return end < 0 ? ['', text] : [text.slice(0, end), text.slice(end + 1)];
     }
 
     // A stable color per repository owner, for the monogram next to its name.
     function monogram(name) {
-        const text = String(name || '?');
+        const [owner, title] = splitName(name);
         let hash = 0;
-        for (const char of text.split('/')[0]) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-        return `<span class="monogram" style="--hue:${hash % 360}" aria-hidden="true">${escapeHtml(text.replace(/^.*\//, '').charAt(0).toUpperCase() || '?')}</span>`;
+        for (const char of owner || title || '?') hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+        return `<span class="monogram" style="--hue:${hash % 360}" aria-hidden="true">${escapeHtml(title.charAt(0).toUpperCase() || '?')}</span>`;
     }
 
     function repoTitle(name) {
-        const [owner, ...rest] = String(name || '').split('/');
-        if (rest.length === 0) return `<span class="repo-title">${escapeHtml(owner)}</span>`;
-        return `<span class="repo-owner">${escapeHtml(owner)}/</span><span class="repo-title">${escapeHtml(rest.join('/'))}</span>`;
+        const [owner, title] = splitName(name);
+        return `${owner ? `<span class="repo-owner">${escapeHtml(owner)}/</span>` : ''}<span class="repo-title">${escapeHtml(title)}</span>`;
     }
 
     function versionCell(current, latest, hasUpdate) {
         const from = current || '—';
-        if (!hasUpdate || !latest || latest === current) return `<span class="tag tag-current">${escapeHtml(latest || from)}</span>`;
+        if (!hasUpdate) return `<span class="tag tag-current">${escapeHtml(from)}</span>`;
         return `<span class="version-change"><span class="tag">${escapeHtml(from)}</span>${icon('arrow', 14)}<span class="tag tag-update">${escapeHtml(latest)}</span></span>`;
     }
 
@@ -110,15 +118,12 @@
         return window.confirm(message);
     }
 
-    function repoGithubLink(repo) {
-        if (repo.gitHubLink) return repo.gitHubLink;
-        return `https://github.com/${repo.name || ''}`;
-    }
-
-    function repoBaseUrl(url) {
-        return (url || '')
-            .replace('api.github.com/repos/', 'github.com/')
-            .replace(/\/releases\/latest\/?$/, '');
+    // The web page of a repository, on whichever platform. Without a saved one it follows from the address of its API.
+    function repoLink(repo) {
+        const link = repo.gitHubLink || (repo.provider === 'GitHub'
+            ? repo.url.replace('api.github.com/repos/', 'github.com/').replace(/\/releases\/latest\/?$/, '')
+            : repo.url.replace(/\/api\/(v4\/projects|v1\/repos)\//, '/'));
+        return /^https?:\/\//i.test(link) ? link : '#';
     }
 
     function selectedAssetName(source) {
@@ -331,7 +336,7 @@
         connection = connect(`events?clientId=${clientId}`, {
             snapshot: applySnapshot,
             repos: applyRepos,
-            repo: (repo) => applyRepos(repos.map((other) => (other.url === repo.url ? repo : other))),
+            repo: (repo) => applyRepos(repos.map((other) => (other.id === repo.id ? repo : other))),
             settings: applySettings,
             job: applyJob,
             status: applyStatus,
@@ -360,7 +365,10 @@
         const count = `${repos.length} ${repos.length === 1 ? 'repository' : 'repositories'}`;
         $('statusText').textContent = count;
         $('infoRepoCount').textContent = String(repos.length);
-        if (currentRepo && !repos.some((repo) => repo.url === currentRepo.url)) {
+        const shown = currentRepo && findRepo(currentRepo.id);
+        if (shown) {
+            refreshRepoDetails(shown);
+        } else if (currentRepo) {
             currentRepo = null;
             hideModal('repoDetailsModal');
         }
@@ -370,16 +378,18 @@
     }
 
     function applyStatus(value) {
+        const keyringChanged = status !== null && status.keyringLocked !== value.keyringLocked;
         const crashReportsChanged = status !== null && status.crashReports !== value.crashReports;
         status = value;
         const server = status.mode === 'server';
         $('appVersion').textContent = `v${status.version}`;
         $('infoVersion').textContent = status.version;
         $('infoMode').textContent = server ? 'Server (whole computer)' : 'User';
-        $('patStorage').textContent = server ? 'Stored on the server in a file only root can read.' : 'Stored in the keyring of the user.';
+        $('patStorage').textContent = server ? 'Stored on the server in files only root can read.' : 'Stored in the keyring of the user.';
         $('keyringNotice').hidden = !status.keyringLocked;
         showWebAccess();
         if (crashReportsChanged) loadCrashReports();
+        if (keyringChanged) loadTokens();
     }
 
     // A field the user is working on keeps its value.
@@ -513,6 +523,8 @@
 
     let repos = [];
     let currentRepo = null;
+    let shownRelease = '';
+    const findRepo = (id) => repos.find((repo) => repo.id === id);
     let rootStatus = { isLinux: false, isRoot: false, requiresPassword: false };
     let passwordResolver = null;
 
@@ -543,42 +555,43 @@
         $('repoTableContainer').hidden = !hasRepos;
         $('repoStats').hidden = !hasRepos;
 
-        const outdated = repos.filter(r => !r.isUpToDate).length;
+        const states = repos.map(repoState);
         $('statTracked').textContent = String(repos.length);
-        $('statUpdates').textContent = String(outdated);
-        $('statCurrent').textContent = String(repos.length - outdated);
+        $('statUpdates').textContent = String(states.filter((state) => state === 'update').length);
+        $('statCurrent').textContent = String(states.filter((state) => state === 'current').length);
         if (!hasRepos) return;
 
         for (const repo of repos) {
             const tr = document.createElement('tr');
-            const isUpToDate = repo.isUpToDate;
+            const state = repoState(repo);
             const assetFallback = repo.assetRule
                 ? ((repo.assetRuleMatches || []).length > 1 ? 'Multiple assets match the rule' : 'No asset matches the rule')
                 : 'No asset selected';
-            tr.className = isUpToDate ? '' : 'has-update';
+            tr.className = repo.hasUpdate ? 'has-update' : '';
             tr.innerHTML = `
                 <td class="cell-repo">
                     <div class="repo-cell">
                         ${monogram(repo.name || repo.url)}
                         <div class="repo-name">
-                            <a class="repo-name-link" href="${escapeHtml(repoGithubLink(repo))}" target="_blank" rel="noopener" title="${escapeHtml(repo.url)}">${repoTitle(repo.name || repo.url)}</a>
+                            <a class="repo-name-link" href="${escapeHtml(repoLink(repo))}" target="_blank" rel="noopener" title="${escapeHtml(repo.url)}">${repoTitle(repo.name || repo.url)}</a>
                             <span class="path" title="${escapeHtml(repo.downloadPath)}">${icon('folder', 12)}<span>${escapeHtml(repo.downloadPath || '—')}</span></span>
                         </div>
                     </div>
                 </td>
-                <td class="cell-version" data-label="Version">${versionCell(repo.currentVersion || repo.currentInstallTag, repo.tag, !isUpToDate)}</td>
+                <td class="cell-version" data-label="Version">${versionCell(repo.currentVersion, repo.tag, repo.hasUpdate)}${state === 'skipped' ? ` <span class="tag tag-skipped">${escapeHtml(repo.tag)}</span>` : ''}</td>
                 <td class="cell-status" data-label="Status">
-                    ${isUpToDate
-                        ? '<span class="status status-ok">Up to date</span>'
-                        : '<span class="status status-update">Update available</span>'}
+                    ${state === 'update' ? '<span class="status status-update">Update available</span>'
+                        : state === 'skipped' ? '<span class="status status-skipped">Version skipped</span>'
+                        : state === 'current' ? '<span class="status status-ok">Up to date</span>'
+                        : '<span class="status status-none">No release</span>'}
                 </td>
                 <td class="cell-asset" data-label="Asset">${assetCell(selectedAssetName(repo), assetFallback)}</td>
                 <td class="cell-actions">
                     <div class="row-actions">
-                        <button class="btn ${isUpToDate ? 'btn-secondary' : 'btn-primary'} btn-row" type="button" data-action="update" data-url="${escapeHtml(repo.url)}">${icon('update', 15)}<span>Update</span></button>
-                        ${iconButton('details', repo.url, 'Details and settings')}
-                        ${iconButton('changelog', repo.url, 'Changelog')}
-                        ${iconButton('delete', repo.url, 'Remove', 'btn-icon-danger')}
+                        <button class="btn ${repo.hasUpdate ? 'btn-primary' : 'btn-secondary'} btn-row" type="button" data-action="update" data-id="${escapeHtml(repo.id)}">${icon('update', 15)}<span>Update</span></button>
+                        ${iconButton('details', repo.id, 'Details and settings')}
+                        ${iconButton('changelog', repo.id, 'Changelog')}
+                        ${iconButton('delete', repo.id, 'Remove', 'btn-icon-danger')}
                     </div>
                 </td>`;
 
@@ -613,7 +626,8 @@
         }
     }
 
-    const hasUpdate = (repo) => !repo.isUpToDate && !!repo.tag;
+    const hasUpdate = (repo) => repo.hasUpdate;
+    const repoState = (repo) => repo.hasUpdate ? 'update' : repo.isOfferedVersionSkipped ? 'skipped' : repo.tag ? 'current' : 'none';
 
     function renderUpdatesTable() {
         const tbody = $('updatesTableBody');
@@ -632,7 +646,7 @@
                     <div class="repo-cell">
                         ${monogram(repo.name)}
                         <div class="repo-name">
-                            <a class="repo-name-link" href="${escapeHtml(repoGithubLink(repo))}" target="_blank" rel="noopener">${repoTitle(repo.name)}</a>
+                            <a class="repo-name-link" href="${escapeHtml(repoLink(repo))}" target="_blank" rel="noopener">${repoTitle(repo.name)}</a>
                         </div>
                     </div>
                 </td>
@@ -640,8 +654,8 @@
                 <td class="cell-asset" data-label="Asset">${assetCell(selectedAssetName(repo), 'No asset selected')}</td>
                 <td class="cell-actions">
                     <div class="row-actions">
-                        <button class="btn btn-success btn-row" type="button" data-action="update" data-url="${escapeHtml(repo.url)}">${icon('update', 15)}<span>Update</span></button>
-                        ${iconButton('changelog', repo.url, 'Changelog')}
+                        <button class="btn btn-success btn-row" type="button" data-action="update" data-id="${escapeHtml(repo.id)}">${icon('update', 15)}<span>Update</span></button>
+                        ${iconButton('changelog', repo.id, 'Changelog')}
                     </div>
                 </td>`;
             tbody.appendChild(tr);
@@ -699,7 +713,13 @@
 
     /* ---------- Update ---------- */
 
-    // Without URLs, all repositories that are not excluded.
+    // A skipped version is only installed if the user confirms it. Returns what to add to the job, or null to stop.
+    function confirmSkipped(tag, isSkipped) {
+        if (!isSkipped) return {};
+        return confirmDialog(`${tag} is marked as skipped. Install it anyway?`) ? { allowSkipped: true } : null;
+    }
+
+    // Without IDs, all repositories that are not excluded.
     async function installRepos(request, done) {
         const { needed, password } = await getRootPasswordIfNeeded();
         if (needed && password === null) return false;
@@ -707,7 +727,10 @@
             const job = await runJob({ ...request, password });
             if (job.state !== 'succeeded') return false;
             const count = job.results.filter((result) => result.status === 'Succeeded').length;
-            createToast(count > 0 ? done : 'Everything is up to date', 'success');
+            // A message tells why a repository was left out, such as a skipped version.
+            const reason = job.results.find((result) => result.status === 'Skipped' && result.message)?.message;
+            if (count === 0 && reason) createToast(`Nothing was installed. ${reason}`, 'info');
+            else createToast(count > 0 ? done : 'Everything is up to date', 'success');
             return true;
         } catch (err) {
             createToast(err.message, 'error');
@@ -719,8 +742,10 @@
 
     function openAddRepoModal() {
         $('repoUrl').value = '';
+        $('repoProvider').value = '';
         $('repoOwner').value = '';
         $('repoName').value = '';
+        $('repoServer').value = '';
         showModal('addRepoModal');
         $('repoUrl').focus();
     }
@@ -734,16 +759,17 @@
         const btn = $('confirmAddRepo');
         setBusy(btn, true, 'Adding...');
         try {
+            const provider = $('repoProvider').value || null;
             let repo;
             if (method === 'name') {
                 const owner = $('repoOwner').value.trim();
                 const name = $('repoName').value.trim();
                 if (!owner || !name) throw new Error('Owner and repository name are required');
-                repo = await apiRequest('repositories/by-name', { method: 'POST', body: { publisherName: owner, repoName: name } });
+                repo = await apiRequest('repositories/by-name', { method: 'POST', body: { publisherName: owner, repoName: name, provider, server: $('repoServer').value.trim() || null } });
             } else {
                 const url = $('repoUrl').value.trim();
                 if (!url) throw new Error('A repository URL is required');
-                repo = await apiRequest('repositories', { method: 'POST', body: { repoUrl: url } });
+                repo = await apiRequest('repositories', { method: 'POST', body: { repoUrl: url, provider } });
             }
             createToast(`Added repository: ${repo.name}`, 'success');
             closeAddRepoModal();
@@ -762,25 +788,23 @@
         $('repoDetailsTitle').textContent = repo.name || repo.url;
 
         const body = $('repoDetailsBody');
-        const selectedAssetIndex = repo.downloadAssetIndex;
 
         body.innerHTML = `
             <div>
                 <div class="detail-section-title">Repository</div>
                 <p class="repo-desc">${escapeHtml(repo.description || 'No description available')}</p>
                 <p class="repo-desc">
-                    <a href="${escapeHtml(repoGithubLink(repo))}" target="_blank" rel="noopener" style="color:var(--accent)">View on GitHub</a>
+                    <a href="${escapeHtml(repoLink(repo))}" target="_blank" rel="noopener" style="color:var(--accent)">View on ${escapeHtml(repo.provider)}</a>
                     ${repo.releaseDate ? ` · Released ${escapeHtml(repo.releaseDate.replace('T', ' ').replace('Z', ''))}` : ''}
                 </p>
             </div>
 
             <div>
                 <div class="detail-section-title">Version</div>
+                <div class="version-list" id="detailVersions"></div>
                 <div class="field-row">
                     <span style="color:var(--text-muted); font-size:13px">Target release tag</span>
-                    <select id="detailTargetTag" style="max-width:60%">
-                        ${repo.tags.map(t => `<option value="${escapeHtml(t)}" ${t === repo.targetTag ? 'selected' : ''}>${escapeHtml(t)}</option>`).join('')}
-                    </select>
+                    <select id="detailTargetTag" style="max-width:60%"></select>
                 </div>
                 <div class="field-row">
                     <label for="detailReleaseChannel">Release channel</label>
@@ -790,13 +814,9 @@
                     </select>
                 </div>
                 <p class="hint">An explicit tag overrides the channel. Save and check to refresh; installation requires Update.</p>
-                ${repo.hasRelease === false ? `<p class="repo-desc">${escapeHtml(repo.releaseStatus || '')}</p>` : ''}
                 <div class="field-row" style="margin-top:10px">
                     <span style="color:var(--text-muted); font-size:13px">Asset to download</span>
-                    <select id="detailAssetIndex" style="max-width:60%">
-                        <option value="-1" ${selectedAssetIndex < 0 ? 'selected' : ''}>— select an asset —</option>
-                        ${(repo.assetNames || []).map((a, i) => `<option value="${i}" ${i === selectedAssetIndex ? 'selected' : ''}>${escapeHtml(a)}</option>`).join('')}
-                    </select>
+                    <select id="detailAssetIndex" style="max-width:60%"></select>
                 </div>
                 <div class="form-group" style="margin-top:12px">
                     <div class="field-row">
@@ -809,10 +829,6 @@
                     <p id="detailAssetRuleStatus" class="repo-desc" role="status" aria-live="polite">${escapeHtml(repo.assetSelectionStatus)}</p>
                     <ul id="detailAssetRuleMatches"></ul>
                 </div>
-                <p class="repo-desc" style="margin-top:8px">
-                    <span class="tag tag-current">${escapeHtml(repo.currentVersion || repo.currentInstallTag || '—')}</span>
-                    <span class="tag tag-update">${escapeHtml(repo.tag || '—')}</span>
-                </p>
             </div>
 
             <div>
@@ -839,6 +855,10 @@
                     <span class="switch"><input type="checkbox" id="detailExcluded" ${repo.excludedFromDownloadAll ? 'checked' : ''}><span class="slider"></span></span>
                 </label>
             </div>`;
+
+        showVersions(repo, repo.targetTag);
+        showAssets(repo);
+        shownRelease = describeRelease(repo);
 
         const ruleInput = $('detailAssetRule');
         const assetSelect = $('detailAssetIndex');
@@ -869,7 +889,7 @@
             status.textContent = 'Checking rule…';
             previewTimer = setTimeout(async () => {
                 try {
-                    const preview = await apiRequest(`repositories/${encodeURIComponent(repo.url)}/asset-rule-preview`, {
+                    const preview = await apiRequest(`repositories/${encodeURIComponent(repo.id)}/asset-rule-preview`, {
                         body: { assetRule: ruleInput.value },
                     });
                     if (version !== previewVersion || !ruleInput.isConnected) return;
@@ -885,6 +905,58 @@
             ruleInput.dispatchEvent(new Event('input'));
         });
         showModal('repoDetailsModal');
+    }
+
+    // Installed, offered and skipped versions, each with its own label. The selected target may not be saved yet.
+    function showVersions(repo, selectedTag) {
+        const installed = repo.currentVersion;
+        const skipped = repo.skippedTags;
+        const mark = (tag) => tag === installed ? ' (installed)' : skipped.includes(tag) ? ' (skipped)' : '';
+        $('detailTargetTag').innerHTML = repo.tags.map((tag) => `<option value="${escapeHtml(tag)}">${escapeHtml(tag + mark(tag))}</option>`).join('');
+        $('detailTargetTag').value = selectedTag;
+
+        const row = (label, content, button = '') => `<div class="version-row"><span class="version-label">${label}</span><span class="version-value">${content}</span>${button}</div>`;
+        const offered = repo.isOfferedVersionSkipped
+            ? `<span class="tag tag-skipped">${escapeHtml(repo.tag)}</span> <span class="muted-text">Marked as skipped. It is only installed if you confirm it.</span>`
+            : repo.tag ? `<span class="tag ${repo.hasUpdate ? 'tag-update' : 'tag-current'}">${escapeHtml(repo.tag)}</span>${repo.hasUpdate ? '' : ' <span class="muted-text">Already installed</span>'}`
+            : `<span class="muted-text">${escapeHtml(repo.releaseStatus || 'No release')}</span>`;
+        $('detailVersions').innerHTML = row('Installed', installed ? `<span class="tag tag-current">${escapeHtml(installed)}</span>` : '<span class="muted-text">No version</span>')
+            + row('Offered', offered, repo.hasUpdate ? `<button class="btn btn-secondary btn-small" type="button" data-skip="${escapeHtml(repo.tag)}" title="Do not offer this version any more">${icon('skip', 14)}<span>Skip this version</span></button>` : '')
+            + skipped.map((tag) => row('Skipped', `<span class="tag tag-skipped">${escapeHtml(tag)}</span>${tag === installed ? ' <span class="muted-text">Installed anyway</span>' : ''}`,
+                `<button class="btn btn-secondary btn-small" type="button" data-unskip="${escapeHtml(tag)}" title="Offer ${escapeHtml(tag)} again">Allow again</button>`)).join('');
+    }
+
+    function showAssets(repo) {
+        $('detailAssetIndex').innerHTML = '<option value="-1">— select an asset —</option>'
+            + repo.assetNames.map((name, index) => `<option value="${index}">${escapeHtml(name)}</option>`).join('');
+        $('detailAssetIndex').value = String(repo.downloadAssetIndex);
+    }
+
+    const describeRelease = (repo) => JSON.stringify([repo.tag, repo.tags, repo.currentVersion, repo.skippedTags, repo.releaseStatus, repo.assetNames]);
+
+    // Skipping a version offers another one while the dialog is open. Everything entered in it is kept, except a
+    // selected file: the other release has its own.
+    function refreshRepoDetails(repo) {
+        if (describeRelease(repo) === shownRelease) return;
+        shownRelease = describeRelease(repo);
+        showVersions(repo, $('detailTargetTag').value);
+        if (JSON.stringify(repo.assetNames) === JSON.stringify(currentRepo.assetNames)) return;
+        const { assetNames, downloadAssetIndex, savedDownloadAssetIndex } = repo;
+        Object.assign(currentRepo, { assetNames, downloadAssetIndex, savedDownloadAssetIndex });
+        showAssets(currentRepo);
+        $('detailAssetRule').dispatchEvent(new Event('input'));
+    }
+
+    async function changeSkipped(button) {
+        const { skip, unskip } = button.dataset;
+        button.disabled = true;
+        try {
+            await apiRequest(`repositories/${encodeURIComponent(currentRepo.id)}`, { method: 'PATCH', body: skip ? { skipTag: skip } : { unskipTag: unskip } });
+            createToast(skip ? `${skip} will not be offered any more` : `${unskip} can be offered again`, 'success');
+        } catch (err) {
+            button.disabled = false;
+            createToast(err.message, 'error');
+        }
     }
 
     // Only what was changed here, so that a change made elsewhere meanwhile is kept.
@@ -910,7 +982,7 @@
 
     async function saveRepoChanges(repo) {
         const changes = collectRepoChanges(repo);
-        if (Object.keys(changes).length > 0) await apiRequest(`repositories/${encodeURIComponent(repo.url)}`, { method: 'PATCH', body: changes });
+        if (Object.keys(changes).length > 0) await apiRequest(`repositories/${encodeURIComponent(repo.id)}`, { method: 'PATCH', body: changes });
     }
 
     async function saveRepoDetails() {
@@ -929,7 +1001,7 @@
             setBusy(btn, false);
         }
         try {
-            await runJob({ kind: 'search', repoUrls: [repo.url] });
+            await runJob({ kind: 'search', repoUrls: [repo.id] });
         } catch (err) {
             createToast(`Check failed: ${err.message}`, 'error');
         }
@@ -938,11 +1010,20 @@
     async function reinstallRepo() {
         if (!currentRepo) return;
         const repo = currentRepo;
+        const { tag, isOfferedVersionSkipped, skippedTags, currentVersion } = findRepo(repo.id);
+        const { targetTag = repo.targetTag, includePrereleases } = collectRepoChanges(repo);
+        // Another version or channel is looked up first. Which one "latest" then means is not known yet.
+        const isOtherRelease = targetTag !== repo.targetTag || (targetTag === 'latest' && includePrereleases !== undefined);
+        const confirmed = isOtherRelease ? confirmSkipped(targetTag, targetTag !== currentVersion && skippedTags.includes(targetTag))
+            : confirmSkipped(tag, isOfferedVersionSkipped);
+        if (!confirmed) return;
+        // A check would replace a skipped newest version, which was just confirmed, by an older one.
+        const checkFirst = isOtherRelease || targetTag !== 'latest' || !confirmed.allowSkipped;
         const btn = $('reinstallRepo');
         setBusy(btn, true, 'Reinstalling...');
         try {
             await saveRepoChanges(repo);
-            if (await installRepos({ kind: 'reinstall', repoUrls: [repo.url], checkFirst: true }, `Reinstalled ${repo.name || repo.url}`)) hideModal('repoDetailsModal');
+            if (await installRepos({ kind: 'reinstall', repoUrls: [repo.id], checkFirst, ...confirmed }, `Reinstalled ${repo.name || repo.url}`)) hideModal('repoDetailsModal');
         } catch (err) {
             createToast(`Failed to update repository: ${err.message}`, 'error');
         } finally {
@@ -967,11 +1048,9 @@
 
     /* ---------- Changelog modal ---------- */
 
-    function openChangelog(repoUrl, changelog) {
-        const repo = repos.find(r => r.url === repoUrl);
-        const baseUrl = repo ? repoGithubLink(repo) : repoBaseUrl(repoUrl);
-        $('changelogTitle').textContent = `Changelog — ${repo?.name || repoUrl}`;
-        Changelog.render($('changelogContent'), changelog, baseUrl);
+    function openChangelog(repo) {
+        $('changelogTitle').textContent = `Changelog — ${repo.name || repo.url}`;
+        Changelog.render($('changelogContent'), repo.latestChangelog, repoLink(repo), repo.provider);
         showModal('changelogModal');
         document.querySelector('#changelogModal .modal-body').scrollTo(0, 0);
     }
@@ -1064,18 +1143,40 @@
         }
     }
 
+    async function loadTokens() {
+        let tokens;
+        try {
+            tokens = await apiRequest('settings/pat');
+        } catch { return; /* keep the shown list */ }
+        const saved = [...(tokens.hasPat ? [{ name: 'GitHub', address: '' }] : []),
+            ...(tokens.servers || []).map(({ provider, address }) => ({ name: `${provider} (${address.replace(/^https:\/\//, '')})`, address }))];
+        $('savedTokens').hidden = saved.length === 0;
+        $('savedTokenList').innerHTML = saved.map(({ name, address }) => `<div class="info-item"><span>${escapeHtml(name)}</span>`
+            + `<button class="btn btn-danger btn-small" type="button" data-server="${escapeHtml(address)}" aria-label="Remove the token for ${escapeHtml(name)}">Remove</button></div>`).join('');
+    }
+
     async function savePat() {
         const pat = $('patInput').value.trim();
+        const server = $('patServer').value.trim();
+        const provider = $('patProvider').value;
         if (!pat) {
             createToast('Please enter a personal access token', 'error');
+            return;
+        }
+        if (provider && !server) {
+            // Otherwise the token would be sent to GitHub.
+            createToast(`Enter the address of the ${provider} server`, 'error');
+            $('patServer').focus();
             return;
         }
         const btn = $('savePatBtn');
         setBusy(btn, true, 'Saving...');
         try {
-            await apiRequest('settings/pat', { method: 'POST', body: { pat } });
+            await apiRequest('settings/pat', { method: 'POST', body: { pat, server: server || null, provider: provider || null } });
             $('patInput').value = '';
-            $('removePatBtn').disabled = false;
+            $('patServer').value = '';
+            $('patProvider').value = '';
+            await loadTokens();
             createToast('Personal access token saved', 'success');
         } catch (err) {
             createToast(`Failed to save token: ${err.message}`, 'error');
@@ -1084,17 +1185,17 @@
         }
     }
 
-    async function removePat() {
-        const btn = $('removePatBtn');
+    async function removePat(btn) {
+        const server = btn.dataset.server;
         setBusy(btn, true, 'Removing...');
         try {
-            await apiRequest('settings/pat', { method: 'DELETE' });
-            $('removePatBtn').disabled = true;
+            await apiRequest(`settings/pat${server ? `?server=${encodeURIComponent(server)}` : ''}`, { method: 'DELETE' });
             createToast('Personal access token removed', 'info');
         } catch (err) {
             createToast(`Failed to remove token: ${err.message}`, 'error');
         } finally {
             setBusy(btn, false);
+            await loadTokens();
         }
     }
 
@@ -1139,25 +1240,25 @@
 
     /* ---------- Event delegation ---------- */
 
-    function handleRowAction(action, url, sourceElement) {
+    function handleRowAction(action, id) {
+        const repo = findRepo(id);
+        if (!repo) return;
         switch (action) {
             case 'details': {
-                const repo = repos.find(r => r.url === url);
-                if (repo) openRepoDetails(repo);
+                openRepoDetails(repo);
                 break;
             }
             case 'changelog': {
-                const repo = repos.find(r => r.url === url);
-                openChangelog(url, repo?.latestChangelog);
+                openChangelog(repo);
                 break;
             }
             case 'update': {
-                const repoEntry = repos.find(r => r.url === url);
-                installRepos({ kind: 'update', repoUrls: [url] }, `Updated ${repoEntry?.name || url}`);
+                const confirmed = confirmSkipped(repo.tag, repo.isOfferedVersionSkipped);
+                if (confirmed) installRepos({ kind: 'update', repoUrls: [id], ...confirmed }, `Updated ${repo.name || repo.url}`);
                 break;
             }
             case 'delete': {
-                deleteRepo(url);
+                deleteRepo(repo);
                 break;
             }
             default:
@@ -1165,11 +1266,10 @@
         }
     }
 
-    async function deleteRepo(url) {
-        const repo = repos.find(r => r.url === url);
-        if (!confirmDialog(`Remove "${repo?.name || url}" from tracking?`)) return;
+    async function deleteRepo(repo) {
+        if (!confirmDialog(`Remove "${repo.name || repo.url}" from tracking?`)) return;
         try {
-            await apiRequest(`repositories/${encodeURIComponent(url)}`, { method: 'DELETE' });
+            await apiRequest(`repositories/${encodeURIComponent(repo.id)}`, { method: 'DELETE' });
             createToast('Repository removed', 'success');
         } catch (err) {
             createToast(`Failed to remove repository: ${err.message}`, 'error');
@@ -1200,13 +1300,13 @@
         $('repoTableBody').addEventListener('click', (e) => {
             const btn = e.target.closest('[data-action]');
             if (!btn) return;
-            handleRowAction(btn.dataset.action, btn.dataset.url, btn);
+            handleRowAction(btn.dataset.action, btn.dataset.id);
         });
 
         $('updatesTableBody').addEventListener('click', (e) => {
             const btn = e.target.closest('[data-action]');
             if (!btn) return;
-            handleRowAction(btn.dataset.action, btn.dataset.url, btn);
+            handleRowAction(btn.dataset.action, btn.dataset.id);
         });
 
         $('checkAllUpdatesBtn').addEventListener('click', checkAllUpdates);
@@ -1222,6 +1322,10 @@
         $('closeRepoDetails').addEventListener('click', () => hideModal('repoDetailsModal'));
         $('saveRepoDetails').addEventListener('click', saveRepoDetails);
         $('reinstallRepo').addEventListener('click', reinstallRepo);
+        $('repoDetailsBody').addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-skip], [data-unskip]');
+            if (btn) changeSkipped(btn);
+        });
 
         $('closeChangelogModal').addEventListener('click', () => hideModal('changelogModal'));
         $('closeChangelog').addEventListener('click', () => hideModal('changelogModal'));
@@ -1240,7 +1344,10 @@
         $('importConfigBtn').addEventListener('click', importConfig);
 
         $('savePatBtn').addEventListener('click', savePat);
-        $('removePatBtn').addEventListener('click', removePat);
+        $('savedTokenList').addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-server]');
+            if (btn) removePat(btn);
+        });
         $('togglePatVisibility').addEventListener('click', () => {
             const input = $('patInput');
             input.type = input.type === 'password' ? 'text' : 'password';
@@ -1313,11 +1420,7 @@
         await initLogin();
         connectEvents();
         await loadCrashReports();
-
-        try {
-            const patStatus = await apiRequest('settings/pat');
-            $('removePatBtn').disabled = !patStatus?.hasPat;
-        } catch { /* ignore */ }
+        await loadTokens();
     }
 
     document.addEventListener('DOMContentLoaded', init);

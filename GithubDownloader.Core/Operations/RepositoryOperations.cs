@@ -4,6 +4,7 @@ using GithubDownloader.Core.Installation.Archives;
 using GithubDownloader.Core.Installation;
 using GithubDownloader.Core.History;
 using GithubDownloader.Core.Downloads;
+using GithubDownloader.Core.Providers;
 using GithubDownloader.Core.Models;
 using GithubDownloader.Core.Enums;
 using LoggerLib;
@@ -27,7 +28,7 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
         Func<Asset, Task<bool>>? installAsset = null, string? cachePath = null,
         Action<Repo, HistoryStatus>? completed = null, bool respectExclusions = true,
         Action<DownloadProgress>? transferProgress = null,
-        Func<IReadOnlyList<Asset>, Task<bool>>? installDebianAssets = null, CancellationToken cancellationToken = default,
+        Func<IReadOnlyList<Asset>, Task<bool>>? installPackages = null, CancellationToken cancellationToken = default,
         Func<string, IReadOnlyList<string>, Task<string?>>? selectArchiveExecutable = null, Action<OperationProgress>? operationProgress = null)
     {
         using IDisposable running = RunningOperations.Begin();
@@ -38,25 +39,29 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
         int failed = 0;
         int skipped = 0;
         statusText("Downloading updates...");
-        Repo[] debianRepos = !downloadOnly && InstallationManager.CanInstallDebianPackages && installAsset is null
+        Repo[] PackagesFor(bool canInstall, Func<string, bool> isPackage) => !downloadOnly && canInstall && installAsset is null
             ? snapshot.Where(repo => (!respectExclusions || !repo.ExcludedFromDownloadAll)
-                && (force || !repo.IsUpToDate)
-                && repo.SelectedAssetName.EndsWith(".deb", StringComparison.OrdinalIgnoreCase)).ToArray()
+                && (force || !repo.IsUpToDate) && isPackage(repo.SelectedAssetName)).ToArray()
             : [];
         try
         {
-            Dictionary<Repo, HistoryStatus> debianResults = await RunDebianBatchAsync(debianRepos,
-                statusText, progressText, force, batch.Id, downloadFile, cachePath, transferProgress,
-                installDebianAssets, cancellationToken, operationProgress);
+            Dictionary<Repo, HistoryStatus> packageResults = [];
+            foreach (Repo[] packages in new[]
+            {
+                PackagesFor(InstallationManager.CanInstallDebianPackages, name => name.EndsWith(".deb", StringComparison.OrdinalIgnoreCase)),
+                PackagesFor(InstallationManager.CanInstallArchPackages, InstallationManager.IsArchPackageFile)
+            })
+                await RunPackageBatchAsync(packages, packageResults, statusText, progressText, force, batch.Id, downloadFile, cachePath,
+                    transferProgress, installPackages, completed, cancellationToken, operationProgress);
             foreach (Repo repo in snapshot)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                HistoryStatus result = debianResults.TryGetValue(repo, out HistoryStatus debianResult)
-                    ? debianResult : await RunRepositoryAsync(repo, statusText, progressText, force,
+                bool isDone = packageResults.TryGetValue(repo, out HistoryStatus packageResult);
+                HistoryStatus result = isDone ? packageResult : await RunRepositoryAsync(repo, statusText, progressText, force,
                     downloadOnly, batch.Id, respectExclusion: !downloadOnly && respectExclusions,
                     downloadFile: downloadFile, installAsset: installAsset, cachePath: cachePath, transferProgress: transferProgress, cancellationToken: cancellationToken,
                     selectArchiveExecutable: selectArchiveExecutable, operationProgress: operationProgress);
-                completed?.Invoke(repo, result);
+                if (!isDone) completed?.Invoke(repo, result);
                 if (result == HistoryStatus.Skipped) skipped++;
                 else if (result == HistoryStatus.Succeeded) succeeded++;
                 else failed++;
@@ -72,13 +77,23 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
         }
     }
 
-    private async Task<Dictionary<Repo, HistoryStatus>> RunDebianBatchAsync(Repo[] repositories,
+    /// <summary>
+    /// Downloads the packages of one package manager and installs them with one command, so that the password is needed
+    /// only once.
+    /// </summary>
+    private async Task RunPackageBatchAsync(Repo[] repositories, Dictionary<Repo, HistoryStatus> results,
         Action<string> statusText, Action<string> progressText, bool force, Guid batchId,
         Func<string, string, IProgress<double>, Task>? downloadFile, string? cachePath,
-        Action<DownloadProgress>? transferProgress, Func<IReadOnlyList<Asset>, Task<bool>>? installDebianAssets,
-        CancellationToken cancellationToken, Action<OperationProgress>? operationProgress)
+        Action<DownloadProgress>? transferProgress, Func<IReadOnlyList<Asset>, Task<bool>>? installPackages,
+        Action<Repo, HistoryStatus>? completed, CancellationToken cancellationToken, Action<OperationProgress>? operationProgress)
     {
-        Dictionary<Repo, HistoryStatus> results = [];
+        // Reported at once, while the last message still belongs to the repository.
+        void Complete(Repo repo, HistoryStatus result)
+        {
+            results[repo] = result;
+            completed?.Invoke(repo, result);
+        }
+
         List<(Asset Asset, HistoryScope Operation)> prepared = [];
         try
         {
@@ -107,39 +122,40 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
                 catch (Exception exception)
                 {
                     _ = Logger.LogE($"Repository download failed ({exception.GetType().Name})");
-                    progressText(exception is TimeoutException ? exception.Message : "Repository download failed. Check connectivity and permissions.");
+                    progressText(exception is TimeoutException or DownloadException ? exception.Message : "Repository download failed. Check connectivity and permissions.");
                     operation.Finish(HistoryStatus.Failed, HistoryOutcome.DownloadFailed);
                 }
                 operation.Dispose();
-                results[repo] = HistoryStatus.Failed;
+                Complete(repo, HistoryStatus.Failed);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
             Asset[] assets = prepared.Select(item => item.Asset).ToArray();
-            bool installed = false;
+            IReadOnlyDictionary<Repo, string> failures = new Dictionary<Repo, string>();
             if (assets.Length > 0)
             {
+                statusText(assets.Length == 1 ? $"Installing {assets[0].Repo.Name}" : $"Installing {assets.Length} packages together");
                 try
                 {
-                    // All packages share one apt-get process and one authorization request.
-                    installed = await (installDebianAssets is null
-                        ? InstallDebianAssetsAsync(assets, progressText) : installDebianAssets(assets));
+                    if (installPackages is null) failures = await _packages.InstallTogetherAsync(assets, progressText);
+                    else if (!await installPackages(assets)) failures = assets.ToDictionary(asset => asset.Repo, _ => "Installation failed.");
                 }
                 catch (Exception exception)
                 {
-                    _ = Logger.LogE($"Debian batch installation failed ({exception.GetType().Name})");
-                    progressText("Debian package installation failed. Check permissions and installation requirements.");
+                    _ = Logger.LogE($"Package batch installation failed ({exception.GetType().Name})");
+                    failures = assets.ToDictionary(asset => asset.Repo, _ => "Package installation failed. Check permissions and installation requirements.");
                 }
             }
             foreach ((Asset asset, HistoryScope operation) in prepared)
             {
+                bool failed = failures.TryGetValue(asset.Repo, out string? failure);
                 bool success = await ApplyAssetAsync(asset, statusText, progressText, false,
-                    _ => Task.FromResult(installed));
-                HistoryStatus result = success ? HistoryStatus.Succeeded : HistoryStatus.Failed;
-                operation.Finish(result, success ? HistoryOutcome.Installed : HistoryOutcome.InstallFailed);
-                results[asset.Repo] = result;
+                    _ => Task.FromResult(!failed));
+                if (failed) progressText($"{asset.Repo.Name}: {failure}");
+                operation.Finish(success ? HistoryStatus.Succeeded : HistoryStatus.Failed,
+                    success ? HistoryOutcome.Installed : HistoryOutcome.InstallFailed);
+                Complete(asset.Repo, success ? HistoryStatus.Succeeded : HistoryStatus.Failed);
             }
-            return results;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -156,17 +172,6 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
                     Directory.Delete(directory, recursive: true);
             }
         }
-    }
-
-    private async Task<bool> InstallDebianAssetsAsync(IReadOnlyList<Asset> assets, Action<string> progressText)
-    {
-        Dictionary<Repo, string> packages = [];
-        foreach (Asset asset in assets)
-            packages[asset.Repo] = await _installations.ReadDebianPackageNameAsync(asset.TempAssetPath);
-        if (!await _packages.InstallDebsAsync(assets.Select(asset => asset.TempAssetPath).ToList(), progressText,
-            assets.Select(asset => new PendingPackage(asset.Repo.Url, asset.Tag, packages[asset.Repo], "")).ToList())) return false;
-        foreach (Asset asset in assets) asset.Repo.InstalledDebianPackage = packages[asset.Repo];
-        return true;
     }
 
     internal async Task<HistoryStatus> RunRepositoryAsync(Repo repo, Action<string> statusText,
@@ -217,7 +222,7 @@ internal sealed class RepositoryOperations(HistoryStore history, WindowsSelfUpda
         catch (Exception exception)
         {
             _ = Logger.LogE($"Repository operation failed ({exception.GetType().Name})");
-            progressText(exception is TimeoutException ? exception.Message
+            progressText(exception is TimeoutException or DownloadException ? exception.Message
                 : "Repository operation failed. Check connectivity, permissions, and installation requirements.");
             operation.Finish(HistoryStatus.Failed, downloaded ? HistoryOutcome.Failed : HistoryOutcome.DownloadFailed);
             return HistoryStatus.Failed;

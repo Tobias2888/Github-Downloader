@@ -180,24 +180,24 @@ public sealed class DaemonSession(Func<SharedSettings> settings) : IAsyncDisposa
 
     private void ApplyRepos(List<RepoResponse> responses)
     {
-        _receivedOrder = responses.Select(response => response.Url).ToList();
+        _receivedOrder = responses.Select(response => response.Id).ToList();
         // While the user's own order is on its way, an older one must not move the rows back.
         _orderReceivedMeanwhile = _reordering > 0;
         _applying = true;
         try
         {
-            foreach (Repo removed in Repos.Where(repo => responses.All(response => response.Url != repo.Url)).ToArray()) Repos.Remove(removed);
+            foreach (Repo removed in Repos.Where(repo => responses.All(response => response.Id != repo.Id)).ToArray()) Repos.Remove(removed);
             for (int index = 0; index < responses.Count; index++)
             {
                 RepoResponse response = responses[index];
-                Repo? repo = Repos.FirstOrDefault(existing => existing.Url == response.Url);
+                Repo? repo = Repos.FirstOrDefault(existing => existing.Id == response.Id);
                 if (repo is null) Repos.Insert(Math.Min(index, Repos.Count), RepoContracts.ToRepo(response));
             }
             if (_reordering == 0) ApplyOrder();
         }
         finally { _applying = false; }
 
-        foreach (RepoResponse response in responses) Apply(response, Repos.First(repo => repo.Url == response.Url));
+        foreach (RepoResponse response in responses) Apply(response, Repos.First(repo => repo.Id == response.Id));
         ReposChanged?.Invoke();
     }
 
@@ -209,8 +209,8 @@ public sealed class DaemonSession(Func<SharedSettings> settings) : IAsyncDisposa
         {
             for (int index = 0; index < _receivedOrder.Count && index < Repos.Count; index++)
             {
-                if (Repos[index].Url == _receivedOrder[index]) continue;
-                int current = Repos.ToList().FindIndex(repo => repo.Url == _receivedOrder[index]);
+                if (Repos[index].Id == _receivedOrder[index]) continue;
+                int current = Repos.ToList().FindIndex(repo => repo.Id == _receivedOrder[index]);
                 if (current >= 0) Repos.Move(current, index);
             }
         }
@@ -219,7 +219,7 @@ public sealed class DaemonSession(Func<SharedSettings> settings) : IAsyncDisposa
 
     private void ApplyRepo(RepoResponse response)
     {
-        if (Repos.FirstOrDefault(repo => repo.Url == response.Url) is not Repo repo) return;
+        if (Repos.FirstOrDefault(repo => repo.Id == response.Id) is not Repo repo) return;
         Apply(response, repo);
         ReposChanged?.Invoke();
     }
@@ -278,7 +278,7 @@ public sealed class DaemonSession(Func<SharedSettings> settings) : IAsyncDisposa
     {
         _reordering++;
         bool failed = false;
-        try { await Client.ReorderRepositoriesAsync(Repos.Select(repo => repo.Url).ToArray()); }
+        try { await Client.ReorderRepositoriesAsync(Repos.Select(repo => repo.Id).ToArray()); }
         catch (Exception exception) when (IsExpected(exception))
         {
             failed = true;
@@ -420,7 +420,7 @@ public sealed class DaemonSession(Func<SharedSettings> settings) : IAsyncDisposa
         bool failed = false;
         try
         {
-            if (request != new UpdateRepoRequest()) response = await Client.UpdateRepositoryAsync(repo.Url, request);
+            if (request != new UpdateRepoRequest()) response = await Client.UpdateRepositoryAsync(repo.Id, request);
         }
         catch (Exception exception) when (IsExpected(exception))
         {
@@ -439,7 +439,7 @@ public sealed class DaemonSession(Func<SharedSettings> settings) : IAsyncDisposa
     public static bool IsOpen(JobResponse job) => job.State is JobStates.Queued or JobStates.Running;
 
     /// <summary>Whether a job is about to change this repository or its installation.</summary>
-    public bool IsInUse(Repo repo) => _jobs.Any(job => IsOpen(job) && job.Kind != JobKinds.Search && job.Targets.Contains(repo.Url));
+    public bool IsInUse(Repo repo) => _jobs.Any(job => IsOpen(job) && job.Kind != JobKinds.Search && job.Targets.Contains(repo.Id));
 
     /// <summary>Starts a job and returns its last state when it has ended in any way.</summary>
     /// <param name="changed">Gets each new state, with the whole log.</param>

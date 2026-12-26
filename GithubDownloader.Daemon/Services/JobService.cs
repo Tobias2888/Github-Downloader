@@ -27,7 +27,7 @@ public sealed class JobService(JobQueue queue, RepositoryService repositories, S
                 (context, repos) => InstallAsync(context, repos, request, installation, clientId, reinstall: false)),
             JobKinds.Reinstall => StartRepositoryJob(request, origin, clientId, "Reinstalling",
                 (context, repos) => InstallAsync(context, repos, request, installation, clientId, reinstall: true)),
-            JobKinds.Download => StartRepositoryJob(request, origin, clientId, "Downloading", DownloadAsync),
+            JobKinds.Download => StartRepositoryJob(request, origin, clientId, "Downloading", (context, repos) => DownloadAsync(context, repos, request)),
             JobKinds.Uninstall => StartUninstall(request, origin, clientId, installation),
             JobKinds.InstallLocal => StartLocalInstall(request, origin, clientId, installation),
             JobKinds.ReinstallLocal or JobKinds.InstallLocalVersion or JobKinds.AddLocalVersion or JobKinds.UninstallLocal =>
@@ -40,8 +40,9 @@ public sealed class JobService(JobQueue queue, RepositoryService repositories, S
     {
         Repo[] repos = repositories.Select(request.RepoUrls);
         if (request.RepoUrls is { Count: 1 } && repos.Length == 0) throw new KeyNotFoundException("This repository is not tracked.");
+        if (request.AllowSkipped && request.RepoUrls is not { Count: 1 }) throw new ArgumentException("Choose one repository to install a skipped version.");
         string title = repos.Length == 1 && request.RepoUrls is { Count: > 0 } ? $"{verb} {repos[0].Name}" : repos.Length == 1 ? $"{verb} 1 repository" : $"{verb} {repos.Length} repositories";
-        string[] targets = repos.Select(repo => repo.Url).ToArray();
+        string[] targets = repos.Select(repo => repo.Id).ToArray();
         return queue.Enqueue(new JobRequest(request.Kind, targets, title, origin, clientId, repos.Length), async context =>
         {
             // Repositories may have been removed while the job waited.
@@ -65,7 +66,7 @@ public sealed class JobService(JobQueue queue, RepositoryService repositories, S
                 failed++;
                 context.Error ??= last;
             }
-            context.ItemFinished(new JobItemResult(repo.Url, repo.Name, succeeded ? HistoryStatus.Succeeded : HistoryStatus.Failed, repo.Tag, repo.IsDownloadOnly));
+            context.ItemFinished(Result(repo, succeeded ? HistoryStatus.Succeeded : HistoryStatus.Failed, succeeded ? null : last));
         }
         if (failed > 1) context.Error = $"{failed} of {repos.Length} checks failed. First error: {context.Error}";
         return failed == 0;
@@ -74,8 +75,44 @@ public sealed class JobService(JobQueue queue, RepositoryService repositories, S
     private static Func<string, IReadOnlyList<string>, Task<string?>>? ExecutablePicker(JobContext context, string? clientId) =>
         clientId is null ? null : (folder, candidates) => context.AskAsync("executable", folder, candidates);
 
-    private static Action<Repo, HistoryStatus> Report(JobContext context) => (repo, status) =>
-        context.ItemFinished(new JobItemResult(repo.Url, repo.Name, status, repo.Tag, repo.IsDownloadOnly));
+    private static Action<Repo, HistoryStatus> Report(JobContext context)
+    {
+        string? reported = context.LastProblem;
+        return (repo, status) =>
+        {
+            // A message that was already there belongs to an earlier repository.
+            bool isNew = status == HistoryStatus.Failed && context.LastProblem != reported;
+            reported = context.LastProblem;
+            context.ItemFinished(Result(repo, status, isNew ? reported : null));
+        };
+    }
+
+    private static JobItemResult Result(Repo repo, HistoryStatus status, string? message) =>
+        new(repo.Url, repo.Name, status, repo.Tag, repo.IsDownloadOnly, repo.Id, message);
+
+    /// <summary>
+    /// Leaves out repositories without a version that may be installed. A single one the user asked for is refused
+    /// instead: the result is then null, and the job has an error.
+    /// </summary>
+    private static Repo[]? WithoutSkippedVersions(JobContext context, Repo[] repos, StartJobRequest request, bool single)
+    {
+        if (single && (request.AllowSkipped || !repos[0].IsOfferedVersionSkipped)) return repos;
+        List<Repo> rest = [];
+        foreach (Repo repo in repos)
+        {
+            string? reason = repo.IsOfferedVersionSkipped ? $"{repo.Tag} of {repo.Name} is marked as skipped."
+                : repo.Tag.Length == 0 && !repo.IsUpToDate ? repo.ReleaseStatus : null;
+            if (reason is null) rest.Add(repo);
+            else if (single)
+            {
+                context.Error = $"{reason} It is only installed if you confirm it.";
+                context.ItemFinished(Result(repo, HistoryStatus.Skipped, reason));
+                return null;
+            }
+            else context.ItemFinished(Result(repo, HistoryStatus.Skipped, reason));
+        }
+        return rest.ToArray();
+    }
 
     private static async Task<bool> InstallAsync(JobContext context, Repo[] repos, StartJobRequest request, InstallationContext installation, string? clientId, bool reinstall)
     {
@@ -92,6 +129,8 @@ public sealed class JobService(JobQueue queue, RepositoryService repositories, S
         }
 
         bool single = request.RepoUrls is { Count: 1 } && repos.Length == 1;
+        if (WithoutSkippedVersions(context, repos, request, single) is not Repo[] allowed) return false;
+        repos = allowed;
         bool skipExcluded = request.SkipExcluded ?? (!single && !reinstall);
         context.BeginItems(repos.Count(repo => (!skipExcluded || !repo.ExcludedFromDownloadAll) && (reinstall || !repo.IsUpToDate && repo.Tag.Length > 0)));
         bool succeeded = single && !skipExcluded
@@ -103,8 +142,10 @@ public sealed class JobService(JobQueue queue, RepositoryService repositories, S
         return succeeded;
     }
 
-    private static async Task<bool> DownloadAsync(JobContext context, Repo[] repos)
+    private static async Task<bool> DownloadAsync(JobContext context, Repo[] repos, StartJobRequest request)
     {
+        if (WithoutSkippedVersions(context, repos, request, request.RepoUrls is { Count: 1 } && repos.Length == 1) is not Repo[] allowed) return false;
+        repos = allowed;
         bool succeeded = await UpdateManager.DownloadReposAsync(repos, context.Status, context.Detail, true, Report(context),
             cancellationToken: context.Cancellation, operationProgress: context.Progress);
         if (!succeeded) context.Error = context.LastProblem ?? "Some downloads failed.";
@@ -116,7 +157,7 @@ public sealed class JobService(JobQueue queue, RepositoryService repositories, S
         if (request.RepoUrls is not { Count: 1 }) throw new ArgumentException("Choose one repository to uninstall.");
         Repo repo = repositories.Find(request.RepoUrls[0]) ?? throw new KeyNotFoundException("This repository is not tracked.");
         if (!repo.CanUninstall) throw new ArgumentException($"{repo.Name} has no installation that can be uninstalled here.");
-        return queue.Enqueue(new JobRequest(request.Kind, [repo.Url], $"Uninstalling {repo.Name}", origin, clientId, 1), async context =>
+        return queue.Enqueue(new JobRequest(request.Kind, [repo.Id], $"Uninstalling {repo.Name}", origin, clientId, 1), async context =>
         {
             try { return await new InstallationManager(installation).UninstallAsync(repo, context.Status, context.Detail, request.PackageName); }
             finally { FileManager.SaveRepos(); }

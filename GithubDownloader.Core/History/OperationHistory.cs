@@ -211,7 +211,7 @@ public sealed class HistoryStore
     }
 
     // History contains identifiers and fixed outcomes, never request URLs or exception/installer output.
-    private static string SafeName(string value) => Regex.IsMatch(value, @"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z")
+    private static string SafeName(string value) => Regex.IsMatch(value, @"\A[A-Za-z0-9_.-]+(:[0-9]+)?(/[A-Za-z0-9_.-]+)+\z")
         && value.Length <= 256 ? value : "Repository";
     private static string SafeFileName(string value)
     {

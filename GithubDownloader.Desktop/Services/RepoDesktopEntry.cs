@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using GithubDownloader.Core.Installation;
 using GithubDownloader.Core.Models;
+using GithubDownloader.Core.Repositories;
 using FileLib;
 
 namespace GithubDownloader.Desktop.Services;
@@ -46,9 +47,8 @@ internal sealed record RepoDesktopEntry(string FilePath, string Executable, IRea
         if (repo.ArchiveInstallation is { IsInstalled: true } archive)
         {
             string id = archive.Id;
-            string readable = id.StartsWith("repository:", StringComparison.Ordinal) ? id["repository:".Length..] : "";
-            if (readable.Length <= 180 && Regex.IsMatch(readable, @"\A[A-Za-z0-9-]+/[A-Za-z0-9._-]+\z"))
-                return Path.Combine(applications, readable.ToLowerInvariant().Replace('/', '_') + ".desktop");
+            if (id.StartsWith("repository:", StringComparison.Ordinal)
+                && RepositoryNames.ArchiveEntryFileName(id["repository:".Length..]) is string fileName) return Path.Combine(applications, fileName);
         }
 
         if (repo.InstalledAppImageId.Length > 0 || repo.InstalledDebianPackage.Length == 0 && repo.InstalledArchPackage.Length == 0

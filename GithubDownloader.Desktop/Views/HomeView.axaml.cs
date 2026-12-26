@@ -15,6 +15,7 @@ using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using GithubDownloader.Core;
 using GithubDownloader.Core.Models;
+using GithubDownloader.Core.Providers;
 using GithubDownloader.Desktop.Enums;
 using GithubDownloader.Desktop.ViewModels;
 using GithubDownloader.Desktop.Services;
@@ -186,10 +187,13 @@ public partial class HomeView : UserControl
         DataContext = _homeViewModel;
         AttachedToVisualTree += (_, _) =>
         {
-            _session.StatusChanged += UpdateKeyringNotice;
-            UpdateKeyringNotice();
+            _session.StatusChanged += Session_OnStatusChanged;
+            Session_OnStatusChanged();
         };
-        DetachedFromVisualTree += (_, _) => _session.StatusChanged -= UpdateKeyringNotice;
+        DetachedFromVisualTree += (_, _) => _session.StatusChanged -= Session_OnStatusChanged;
+        CobPlatform.ItemsSource = Enum.GetNames<ProviderKind>().Prepend("Detect platform automatically").ToArray();
+        CobTokenPlatform.ItemsSource = CobPlatform.ItemsSource;
+        CobPlatform.SelectedIndex = CobTokenPlatform.SelectedIndex = 0;
         _repoReordering = new(this, RepoList, RepoScroll, RepoDragOverlay);
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragEnterEvent, LocalFiles_OnDragOver, RoutingStrategies.Bubble, handledEventsToo: true);
@@ -201,7 +205,30 @@ public partial class HomeView : UserControl
 
     internal void BeginRepoDrag(RepoEntryControl row, PointerPressedEventArgs e) => _repoReordering.Begin(row, e);
 
-    private void UpdateKeyringNotice() => KeyringNotice.IsVisible = _session.Status?.KeyringLocked == true;
+    private void Session_OnStatusChanged()
+    {
+        KeyringNotice.IsVisible = _session.Status?.KeyringLocked == true;
+        if (_session.Status is not null) _ = ShowSavedTokensAsync();
+    }
+
+    private static ProviderKind? PlatformOf(ComboBox selection) =>
+        selection.SelectedIndex > 0 ? Enum.Parse<ProviderKind>((string)selection.SelectedItem!) : null;
+
+    /// <summary>Shows for which servers a token is saved. The daemon never sends the tokens.</summary>
+    private async Task ShowSavedTokensAsync()
+    {
+        PatStatusResponse status;
+        try { status = await _session.Client.GetTokenStatusAsync(); }
+        catch (Exception exception) when (DaemonSession.IsExpected(exception))
+        {
+            _ = Logger.LogW($"The saved access tokens could not be listed: {exception.Message}");
+            return;
+        }
+        List<ProviderInstance> servers = (status.Servers ?? []).Select(server => new ProviderInstance(server.Provider, server.Address)).ToList();
+        if (status.HasPat) servers.Insert(0, ProviderInstance.GitHub);
+        SavedTokens.ItemsSource = servers;
+        TbxSavedTokens.IsVisible = servers.Count > 0;
+    }
 
     private int _toastVersion;
 
@@ -230,8 +257,8 @@ public partial class HomeView : UserControl
         {
             // The daemon applies the default asset rule and download folder and looks for the newest release.
             string url = TbxUrl.Text?.Trim() ?? "";
-            if (url.Length > 0) await _session.Client.AddRepositoryAsync(url);
-            else await _session.Client.AddRepositoryAsync(TbxOwner.Text?.Trim() ?? "", TbxRepo.Text?.Trim() ?? "");
+            if (url.Length > 0) await _session.Client.AddRepositoryAsync(url, PlatformOf(CobPlatform));
+            else await _session.Client.AddRepositoryAsync(TbxOwner.Text?.Trim() ?? "", TbxRepo.Text?.Trim() ?? "", PlatformOf(CobPlatform), TbxServer.Text?.Trim());
         }
         catch (Exception exception) when (DaemonSession.IsExpected(exception))
         {
@@ -241,8 +268,10 @@ public partial class HomeView : UserControl
         finally { BtnAddRepo.IsEnabled = true; }
 
         TbxUrl.Text = "";
+        CobPlatform.SelectedIndex = 0;
         TbxOwner.Text = "";
         TbxRepo.Text = "";
+        TbxServer.Text = "";
     }
 
     private async void BtnSearchForUpdates_OnClick(object? sender, RoutedEventArgs e) =>
@@ -253,21 +282,25 @@ public partial class HomeView : UserControl
 
     private async void BtnSetPat_OnClick(object? sender, RoutedEventArgs e)
     {
+        string server = TbxTokenServer.Text?.Trim() ?? "";
         // An empty token would silently replace (and so remove) the saved one.
         string token = TbxPat.Text?.Trim() ?? "";
         if (token.Length == 0)
         {
-            await ShowToastAsync("Enter a personal access token first. Use Remove to delete the saved token.");
+            await ShowToastAsync("Enter a personal access token first. Use Remove to delete a saved token.");
             return;
         }
 
-        try { await _session.Client.SetTokenAsync(token); }
+        try { await _session.Client.SetTokenAsync(token, server, PlatformOf(CobTokenPlatform)); }
         catch (Exception exception) when (DaemonSession.IsExpected(exception))
         {
             await ShowToastAsync(exception.Message);
             return;
         }
         TbxPat.Text = "";
+        TbxTokenServer.Text = "";
+        CobTokenPlatform.SelectedIndex = 0;
+        await ShowSavedTokensAsync();
         await ShowToastAsync("Personal access token saved successfully!");
     }
 
@@ -279,12 +312,14 @@ public partial class HomeView : UserControl
 
     private async void BtnRemovePat_OnClick(object? sender, RoutedEventArgs e)
     {
-        try { await _session.Client.RemoveTokenAsync(); }
+        if (sender is not Button { DataContext: ProviderInstance server }) return;
+        try { await _session.Client.RemoveTokenAsync(server.Kind == ProviderKind.GitHub ? null : server.BaseUrl); }
         catch (Exception exception) when (DaemonSession.IsExpected(exception))
         {
             await ShowToastAsync(exception.Message);
             return;
         }
+        await ShowSavedTokensAsync();
         await ShowToastAsync("Personal access token removed.");
     }
 
@@ -294,9 +329,9 @@ public partial class HomeView : UserControl
         BtnUnlockKeyring.IsEnabled = false;
         try
         {
-            await Task.Run(() => new KeyringAccessTokenStore().Lookup());
+            await Task.Run(() => AccessToken.UnlockKeyring());
             // Makes the daemon look again, which updates the status.
-            await _session.Client.GetTokenStatusAsync();
+            await ShowSavedTokensAsync();
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

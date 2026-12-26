@@ -1,4 +1,5 @@
 using GithubDownloader.Core.Configuration;
+using GithubDownloader.Core.Providers;
 using Xunit;
 
 namespace GithubDownloader.Tests;
@@ -16,19 +17,19 @@ public sealed class AccessTokenStoreTests : IDisposable
     public void FileStoreKeepsTokenReadableOnlyByOwner()
     {
         FileAccessTokenStore store = new(Path.Combine(_directory, "data", "github-token"));
-        Assert.Null(store.Lookup());
+        Assert.Null(store.Lookup(ProviderInstance.GitHub));
 
-        store.Store("ghp_first");
-        store.Store("ghp_second");
-        Assert.Equal("ghp_second", store.Lookup());
+        store.Store(ProviderInstance.GitHub, "ghp_first");
+        store.Store(ProviderInstance.GitHub, "ghp_second");
+        Assert.Equal("ghp_second", store.Lookup(ProviderInstance.GitHub));
         if (!OperatingSystem.IsWindows())
         {
-            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(store.Path));
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(store.PathOf(ProviderInstance.GitHub)));
         }
 
-        store.Clear();
-        Assert.Null(store.Lookup());
-        store.Clear();
+        store.Clear(ProviderInstance.GitHub);
+        Assert.Null(store.Lookup(ProviderInstance.GitHub));
+        store.Clear(ProviderInstance.GitHub);
     }
 
     [Fact]
@@ -36,7 +37,7 @@ public sealed class AccessTokenStoreTests : IDisposable
     {
         FileAccessTokenStore store = new(Path.Combine(_directory, "github-token"));
         Directory.CreateDirectory(_directory);
-        File.WriteAllText(store.Path, "\n");
-        Assert.Null(store.Lookup());
+        File.WriteAllText(store.PathOf(ProviderInstance.GitHub), "\n");
+        Assert.Null(store.Lookup(ProviderInstance.GitHub));
     }
 }

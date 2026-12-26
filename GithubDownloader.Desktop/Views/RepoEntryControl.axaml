@@ -51,18 +51,21 @@
                       Margin="0,0,15,0"/>
             
             <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="4">
-                <TextBlock Text="{Binding Name}" FontWeight="Bold" FontSize="16" Foreground="White"/>
+                <TextBlock Text="{Binding Name}" FontWeight="Bold" FontSize="16" Foreground="White"
+                           TextTrimming="PrefixCharacterEllipsis" ToolTip.Tip="{Binding Name}"/>
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <Border Background="#3D3D4D" CornerRadius="4" Padding="6,2">
                         <TextBlock Text="{Binding CurrentVersion}" FontSize="12" Foreground="#CCC"/>
                     </Border>
                     
-                    <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding !IsUpToDate}">
+                    <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasUpdate}">
                         <TextBlock Text="→" Foreground="Orange" VerticalAlignment="Center"/>
                         <Border Background="#4D3D2D" CornerRadius="4" Padding="6,2">
                             <TextBlock Text="{Binding Tag}" FontSize="12" Foreground="Orange" FontWeight="Bold"/>
                         </Border>
                     </StackPanel>
+                    <TextBlock Text="{Binding Tag, StringFormat='{}{0} is skipped.'}" IsVisible="{Binding IsOfferedVersionSkipped}"
+                               FontSize="12" Foreground="#CCC" VerticalAlignment="Center"/>
                     <TextBlock Text="Multiple assets match the rule." IsVisible="{Binding HasMultipleAssetRuleMatches}"
                                FontSize="12" Foreground="#CCC" VerticalAlignment="Center"/>
                     <TextBlock Text="No assets match the rule." IsVisible="{Binding HasNoAssetRuleMatches}"
@@ -94,7 +97,7 @@
                                   Data="M6,2 H14 L20,8 V22 H6 Z M14,4 V8 H18 Z M9,12 H17 V14 H9 Z M9,16 H17 V18 H9 Z"/>
                     </Button>
                 </StackPanel>
-                <Button Name="BtnUpdate" Content="Update" IsEnabled="{Binding !IsUpToDate}" Click="BtnUpdate_OnClick"/>
+                <Button Name="BtnUpdate" Content="Update" IsEnabled="{Binding HasUpdate}" Click="BtnUpdate_OnClick"/>
                 <Button Name="BtnMore" Content="More" Click="BtnMore_OnClick"/>
             </StackPanel>
             

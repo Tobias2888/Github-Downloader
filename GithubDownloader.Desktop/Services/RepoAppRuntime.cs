@@ -8,11 +8,11 @@ namespace GithubDownloader.Desktop.Services;
 
 internal static class RepoAppRuntime
 {
-    private static readonly Dictionary<string, RepoAppLogSession> Sessions = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, RepoAppLogSession> Sessions = [];
 
     internal static bool CanOpen(Repo repo) => RepoDesktopEntry.Resolve(repo) is not null;
 
-    internal static RepoAppLogSession? GetSession(Repo repo) => Sessions.GetValueOrDefault(repo.Url);
+    internal static RepoAppLogSession? GetSession(Repo repo) => Sessions.GetValueOrDefault(repo.Id);
 
     internal static bool TryOpen(Repo repo, out RepoAppLogSession? session, out string error)
     {
@@ -50,7 +50,7 @@ internal static class RepoAppRuntime
                 return false;
             }
             session = new RepoAppLogSession(repo.Name);
-            Sessions[repo.Url] = session;
+            Sessions[repo.Id] = session;
             _ = session.CaptureAsync(process);
             return true;
         }

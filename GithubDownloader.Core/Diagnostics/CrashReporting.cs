@@ -20,7 +20,7 @@ public static class CrashReporting
         "If you also send logs, they show what the app did and contain personal data: repository, file and folder names, " +
         "package manager output, user names, this computer's network addresses, the user names and IP addresses of everyone who logs in to the web UI, and the IP addresses of failed logins. " +
         "They carry a random ID of this installation, and the current log is sent from its start, including what was logged before you agreed. " +
-        "The home folder of the account the app runs as is shown as ~. The app does not log passwords or your access token. " +
+        "The home folder of the account the app runs as is shown as ~. The app does not log passwords or your access tokens. " +
         "Everything goes to the Crashdesk server of Tobias Hofinger (Austria, github.flashy834@passmail.net), who uses it to fix errors and deletes it after 90 days, " +
         "or to another Crashdesk server if you set one. That server also sees your IP address. " +
         "You can change this at any time in the settings.";

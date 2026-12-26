@@ -1,7 +1,8 @@
 using GithubDownloader.Core.Operations;
+using GithubDownloader.Core.Installation;
 using GithubDownloader.Core.Installation.Archives;
 using GithubDownloader.Core.History;
-using GithubDownloader.Core.GitHub;
+using GithubDownloader.Core.Providers;
 using GithubDownloader.Core.Configuration;
 using GithubDownloader.Core.Models;
 using LoggerLib;
@@ -10,7 +11,7 @@ namespace GithubDownloader.Core.Downloads;
 
 using Asset = GithubDownloader.Core.Operations.RepositoryAsset;
 
-internal sealed class RepositoryDownloads(HistoryStore historyStore, Func<string> token)
+internal sealed class RepositoryDownloads(HistoryStore historyStore, Func<string, Credential?> credential)
 {
     internal async Task<Asset?> DownloadAsset(Repo repo, Action<string> statusText, Action<string> progressText,
         Guid? parentId = null, Guid? batchId = null,
@@ -47,7 +48,8 @@ internal sealed class RepositoryDownloads(HistoryStore historyStore, Func<string
         cachePath ??= FileManager.CachePath;
         Directory.CreateDirectory(cachePath);
         string? temporaryDirectory = repo.AutoExtract && ArchiveExtractor.IsSupportedArchive(downloadAssetName)
-            || downloadAssetName.EndsWith(".deb", StringComparison.OrdinalIgnoreCase)
+            // Packages wait for the others of a batch, whose files can have the same name.
+            || downloadAssetName.EndsWith(".deb", StringComparison.OrdinalIgnoreCase) || InstallationManager.IsArchPackageFile(downloadAssetName)
             ? Path.Combine(cachePath, $"archive-{Guid.NewGuid():N}")
             : null;
         string temporaryPath = Path.Combine(temporaryDirectory ?? cachePath, downloadAssetName);
@@ -55,7 +57,7 @@ internal sealed class RepositoryDownloads(HistoryStore historyStore, Func<string
         try
         {
             if (downloadFile is null)
-                await Api.DownloadFileAsync(downloadAssetUrl, temporaryPath, token(), transferProgress: snapshot =>
+                await Api.DownloadFileAsync(downloadAssetUrl, temporaryPath, credential(downloadAssetUrl), transferProgress: snapshot =>
                 {
                     if (operationProgress is not null) operationProgress(OperationProgress.Download(snapshot));
                     else if (transferProgress is null) progressText(snapshot.DisplayText);

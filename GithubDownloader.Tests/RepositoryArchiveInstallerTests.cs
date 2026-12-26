@@ -180,7 +180,6 @@ public sealed class RepositoryArchiveInstallerTests : IDisposable
     [Theory]
     [InlineData("owner/..")]
     [InlineData("../app")]
-    [InlineData("owner/app/escape")]
     [InlineData("/absolute")]
     public void RepositoryInstallPathsRejectUnsafeNames(string name)
     {

@@ -45,11 +45,17 @@ public static class RepoContracts
         repo.InstalledDebianPackage,
         repo.InstalledArchPackage,
         repo.InstalledAppImageId,
-        repo.ArchiveInstallation);
+        repo.ArchiveInstallation,
+        repo.Id,
+        repo.Provider,
+        repo.SkippedTags.ToList(),
+        repo.HasUpdate,
+        repo.IsOfferedVersionSkipped,
+        repo.AssetNote);
 
     public static Repo ToRepo(RepoResponse response)
     {
-        Repo repo = new() { Url = response.Url, Name = response.Name };
+        Repo repo = new() { Url = response.Url, Name = response.Name, Id = response.Id };
         Apply(response, repo);
         return repo;
     }
@@ -57,12 +63,16 @@ public static class RepoContracts
     /// <summary>Updates a repository in place, so that views bound to it only refresh what changed.</summary>
     public static void Apply(RepoResponse response, Repo repo)
     {
+        repo.Id = response.Id;
         repo.Name = response.Name;
+        repo.Provider = response.Provider;
+        repo.AssetNote = response.AssetNote;
         repo.Description = response.Description;
         repo.GitHubLink = response.GitHubLink;
         repo.IncludePrereleases = response.IncludePrereleases;
         if (!repo.Tags.SequenceEqual(response.Tags)) repo.Tags = response.Tags.ToList();
         repo.TargetTag = response.TargetTag;
+        repo.SkippedTags = response.SkippedTags?.ToList() ?? [];
         repo.LatestChangelog = response.LatestChangelog;
         repo.ReleaseDate = response.ReleaseDate;
         repo.HasRelease = response.HasRelease;

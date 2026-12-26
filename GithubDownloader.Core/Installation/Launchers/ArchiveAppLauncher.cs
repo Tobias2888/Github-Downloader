@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using GithubDownloader.Core.Models;
+using GithubDownloader.Core.Repositories;
 using LoggerLib;
 
 namespace GithubDownloader.Core.Installation.Launchers;
@@ -27,11 +28,8 @@ internal sealed class ArchiveAppLauncher
     internal string EntryPath(LocalApp app)
     {
         if (!app.Id.StartsWith("repository:", StringComparison.Ordinal)) return LegacyReadableEntryPath(app);
-        string repository = app.Id["repository:".Length..];
-        if (!Regex.IsMatch(repository, @"\A[A-Za-z0-9-]+/[A-Za-z0-9._-]+\z") || repository.Length > 180)
-            throw new IOException("The repository launcher name is invalid.");
-        // Owners cannot contain underscores, so the owner/repository boundary stays unambiguous.
-        return Path.Combine(_desktopDirectory, repository.ToLowerInvariant().Replace('/', '_') + ".desktop");
+        return Path.Combine(_desktopDirectory, RepositoryNames.ArchiveEntryFileName(app.Id["repository:".Length..])
+            ?? throw new IOException("The repository launcher name is invalid."));
     }
 
     internal string LegacyReadableEntryPath(LocalApp app)

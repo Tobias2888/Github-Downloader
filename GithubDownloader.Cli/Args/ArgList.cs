@@ -4,70 +4,48 @@ namespace GithubDownloader.Cli.Args;
 
 public static class ArgList
 {
-    internal static int Execute(string[] args, IReadOnlyList<Repo> repos, TextWriter output, TextWriter error)
+    internal static int Execute(string[] args, IReadOnlyList<Repo> repos, CliOutput output)
     {
-        if (args.Length <= 1)
+        switch (args.Length > 1 ? args[1] : "")
         {
-            return CliArgs.MissingArgument("list repos|assets|versions", error);
-        }
-
-        switch (args[1])
-        {
-            case "repos":
-                for (int i = 0; i < repos.Count; i++)
-                {
-                    output.WriteLine($"{i} - {repos[i]}");
-                }
-
+            case "repos" when args.Length == 2:
+                for (int i = 0; i < repos.Count; i++) output.Text.WriteLine($"{i} - {repos[i]} (ID {repos[i].Id})");
+                output.Set("repositories", repos.Select(CliRepository.From));
                 return CliArgs.Success;
 
-            case "assets":
+            case "assets" when args.Length == 3:
             {
-                if (args.Length <= 2)
-                {
-                    return CliArgs.MissingArgument("list assets (repo id)", error);
-                }
-
-                if (!CliArgs.TryParseRepoId(args[2], repos, error, out int repoId))
-                {
-                    return CliArgs.Usage;
-                }
-
-                Repo repo = repos[repoId];
-                for (int i = 0; i < repo.AssetNames.Count; i++)
-                {
-                    bool selected = i == repo.DownloadAssetIndex;
-                    output.WriteLine((selected ? "\x1b[32m" : "") + i + " - " + repo.AssetNames[i] + (selected ? "\x1b[0m" : ""));
-                }
-
+                if (!CliArgs.TryFindRepo(args[2], repos, output.Error, out Repo? repo, out int exitCode)) return exitCode;
+                CliAsset[] assets = repo.AssetNames.Select((name, index) => new CliAsset(index, name, index == repo.DownloadAssetIndex)).ToArray();
+                foreach (CliAsset asset in assets) output.Text.WriteLine(Mark($"{asset.Index} - {asset.Name}", asset.Selected));
+                output.Set("id", repo.Id);
+                output.Set("assets", assets);
                 return CliArgs.Success;
             }
 
-            case "versions":
+            case "versions" when args.Length == 3:
             {
-                if (args.Length <= 2)
-                {
-                    return CliArgs.MissingArgument("list versions (repo id)", error);
-                }
-
-                if (!CliArgs.TryParseRepoId(args[2], repos, error, out int repoId))
-                {
-                    return CliArgs.Usage;
-                }
-
-                Repo repo = repos[repoId];
-                for (int i = repo.Tags.Count - 1; i >= 0; i--)
-                {
-                    string curTag = repo.Tags[i];
-                    bool selected = curTag == repo.TargetTag;
-                    output.WriteLine((selected ? "\x1b[32m" : "") + curTag + (selected ? "\x1b[0m" : ""));
-                }
-
+                if (!CliArgs.TryFindRepo(args[2], repos, output.Error, out Repo? repo, out int exitCode)) return exitCode;
+                CliVersion[] versions = repo.Tags.Select(tag =>
+                    new CliVersion(tag, tag == repo.TargetTag, tag == repo.CurrentVersion, repo.SkippedTags.Contains(tag))).ToArray();
+                // The newest one stands last, where it is seen first in a terminal.
+                foreach (CliVersion version in versions.Reverse())
+                    output.Text.WriteLine(Mark(version.Version, version.Selected) + (version.Skipped ? " (skipped)" : ""));
+                output.Set("id", repo.Id);
+                output.Set("versions", versions);
                 return CliArgs.Success;
             }
+
+            case "assets" or "versions":
+                return CliArgs.MissingArgument($"list {args[1]} (repo id)", output.Error);
+
+            case "" or "repos":
+                return CliArgs.MissingArgument("list repos|assets|versions", output.Error);
 
             default:
-                return CliArgs.UnknownCommand($"list {args[1]}", error);
+                return CliArgs.UnknownCommand($"list {args[1]}", output.Error);
         }
     }
+
+    private static string Mark(string text, bool selected) => selected ? $"\x1b[32m{text}\x1b[0m" : text;
 }

@@ -22,10 +22,10 @@
             
             <Grid ColumnDefinitions="Auto, *, Auto">
                 <Image Source="../resources/arrow_back.png" Width="30" Height="30" PointerPressed="BtnBack_OnClick" Cursor="Hand"/>
-                <TextBlock Name="TbxRepoName" Text="Repo-name" Classes="Title" Grid.Column="1" Margin="20, 5" VerticalAlignment="Center"/>
+                <TextBlock Name="TbxRepoName" Text="Repo-name" Classes="Title" Grid.Column="1" Margin="20, 5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                 <TextBlock Grid.Column="2" 
                     Name="TbxGithubLink" 
-                    Text="View on GitHub" 
+                    Text="Repository page"
                     Foreground="#009EA4"
                     TextDecorations="Underline"
                     Cursor="Hand"
@@ -62,13 +62,32 @@
                             <TextBlock Text="An explicit tag overrides the channel. Changing channels only checks releases; use Update to install."
                                        TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
                             <TextBlock Text="{Binding Repo.ReleaseStatus}" IsVisible="{Binding !Repo.HasRelease}" TextWrapping="Wrap"/>
+                            <TextBlock Name="TbxSkippedOffer" IsVisible="{Binding Repo.IsOfferedVersionSkipped}" TextWrapping="Wrap" Foreground="#FFCF80"/>
                             
                             <WrapPanel>
                                 <Button Name="BtnUpdate" Content="Update" Click="BtnUpdate_OnClick" Margin="0,0,10,6"/>
                                 <Button Name="BtnReinstall" Content="Reinstall" Click="BtnReinstall_OnClick" Background="#444" Margin="0,0,10,6"/>
+                                <Button Name="BtnSkip" Content="Skip version" Click="BtnSkip_OnClick" IsVisible="{Binding Repo.HasUpdate}" Background="#444" Margin="0,0,10,6"
+                                        ToolTip.Tip="Do not offer this version as an update"/>
                                 <Button Content="Uninstall" Click="BtnUninstall_OnClick" IsVisible="{Binding Repo.CanUninstall}"
                                         Background="#963B3B" Margin="0,0,0,6"/>
                             </WrapPanel>
+
+                            <StackPanel Name="StpSkippedVersions" Spacing="5" IsVisible="{Binding !!Repo.SkippedTags.Count}">
+                                <TextBlock Text="Skipped versions" FontWeight="SemiBold"/>
+                                <TextBlock Name="TbxSkippedHint" TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
+                                <ItemsControl Name="SkippedVersions" ItemsSource="{Binding Repo.SkippedTags}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,6">
+                                                <TextBlock Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                <Button Grid.Column="1" Content="Allow again" FontSize="12" Padding="8,4" Background="#444" Click="BtnUnskip_OnClick"
+                                                        ToolTip.Tip="Offer this version again if it is the newest one"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
                             
                             <StackPanel Spacing="5">
                                 <TextBlock Text="Description:" FontWeight="SemiBold"/>

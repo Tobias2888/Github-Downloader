@@ -52,7 +52,7 @@ public sealed class OperationHistoryTests : IDisposable
                 await File.WriteAllTextAsync(path, "partial");
                 cancellation.Cancel();
                 cancellation.Token.ThrowIfCancellationRequested();
-            }, cachePath: _root, installDebianAssets: _ =>
+            }, cachePath: _root, installPackages: _ =>
             {
                 installed = true;
                 return Task.FromResult(true);
@@ -299,14 +299,18 @@ public sealed class OperationHistoryTests : IDisposable
         Assert.Equal("v2", repo.CurrentInstallTag);
     }
 
+    /// <summary>A package that can be installed on this computer.</summary>
+    private static string? PackageName => InstallationManager.CanInstallDebianPackages ? "release.deb"
+        : InstallationManager.CanInstallArchPackages ? "release.pkg.tar.zst" : null;
+
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, true)]
     [InlineData(false, false)]
     [InlineData(true, false)]
-    public async Task DebianBatchInstallsAllPackagesWithOneAuthorization(bool reinstall, bool installSucceeds)
+    public async Task ABatchInstallsAllPackagesWithOneAuthorization(bool reinstall, bool installSucceeds)
     {
-        if (!InstallationManager.CanInstallDebianPackages) return;
+        if (PackageName is null) return;
         Repo first = NewRepo("owner/first");
         Repo second = NewRepo("owner/second");
         Repo excluded = NewRepo("owner/excluded");
@@ -315,7 +319,7 @@ public sealed class OperationHistoryTests : IDisposable
         foreach (Repo repo in repositories)
         {
             // Matching filenames must still have distinct download paths.
-            repo.ReplaceAssets(["release.deb"], [repo.Name]);
+            repo.ReplaceAssets([PackageName], [repo.Name]);
             repo.DownloadAssetIndex = 0;
             if (reinstall) repo.CurrentInstallTag = "v2";
         }
@@ -323,7 +327,7 @@ public sealed class OperationHistoryTests : IDisposable
         string[] paths = [];
         bool result = await UpdateManager.RunBatchAsync(repositories, _ => { }, _ => { },
             reinstall, false, downloadFile: (url, path, _) => File.WriteAllTextAsync(path, url),
-            cachePath: _root, respectExclusions: !reinstall, installDebianAssets: async assets =>
+            cachePath: _root, respectExclusions: !reinstall, installPackages: async assets =>
             {
                 installerCalls++;
                 Assert.Equal(reinstall ? 3 : 2, assets.Count);
@@ -347,21 +351,21 @@ public sealed class OperationHistoryTests : IDisposable
     }
 
     [Fact]
-    public async Task DebianBatchInstallsSuccessfulDownloadsEvenWhenAnotherDownloadFails()
+    public async Task ABatchInstallsSuccessfulDownloadsEvenWhenAnotherDownloadFails()
     {
-        if (!InstallationManager.CanInstallDebianPackages) return;
+        if (PackageName is null) return;
         Repo failed = NewRepo("owner/failed");
         Repo successful = NewRepo("owner/successful");
         foreach (Repo repo in new[] { failed, successful })
         {
-            repo.ReplaceAssets(["release.deb"], [repo.Name]);
+            repo.ReplaceAssets([PackageName], [repo.Name]);
             repo.DownloadAssetIndex = 0;
         }
         int installerCalls = 0;
         bool result = await UpdateManager.RunBatchAsync([failed, successful], _ => { }, _ => { },
             false, false, downloadFile: (url, path, _) => url == failed.Name
                 ? Task.FromException(new IOException("download failed")) : File.WriteAllTextAsync(path, url),
-            cachePath: _root, installDebianAssets: assets =>
+            cachePath: _root, installPackages: assets =>
             {
                 installerCalls++;
                 Assert.Same(successful, Assert.Single(assets).Repo);

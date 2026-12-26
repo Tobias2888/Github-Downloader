@@ -4,6 +4,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:viewModel="clr-namespace:GithubDownloader.Desktop.ViewModels"
              xmlns:views="clr-namespace:GithubDownloader.Desktop.Views"
+             xmlns:providers="clr-namespace:GithubDownloader.Core.Providers;assembly=GithubDownloader.Core"
              xmlns:primitives="clr-namespace:Avalonia.Controls.Primitives;assembly=Avalonia.Controls"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
              x:Class="GithubDownloader.Desktop.Views.HomeView"
@@ -21,7 +22,7 @@
           </Border.Background>
           
           <Grid ColumnDefinitions="*,Auto,Auto">
-              <TextBlock Text="GitHub Repository Tracker" Classes="Title"/>
+              <TextBlock Text="Repository Tracker" Classes="Title"/>
               <Button Grid.Column="1" Content="History" Margin="0,0,14,0" Click="History_OnClick" VerticalAlignment="Center"/>
               <Image Grid.Column="2" Source="../resources/settings.png" Cursor="Hand" PointerPressed="InputElement_OnPointerPressed" Height="30" Width="30"/>
           </Grid>
@@ -43,15 +44,21 @@
           </Border.Background>
           
           <ScrollViewer>
-            <StackPanel Spacing="10">
+            <!-- The scroll bar lies on top of the content, so the content leaves room for it. -->
+            <StackPanel Spacing="10" Margin="0 0 16 0">
               <TextBlock Text="Add Repository" Classes="SubTitle"/>
               
-              <TextBox Name="TbxUrl" PlaceholderText="Repository-Url"/>
+              <TextBox Name="TbxUrl" PlaceholderText="Repository URL"/>
               
               <Label Content="--- or ---" FontSize="14" Margin="0 2 0 2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
               
               <TextBox Name="TbxOwner" PlaceholderText="Owner (e.g. torvalds)"/>
               <TextBox Name="TbxRepo" PlaceholderText="Repository name (e.g. linux)"/>
+              <TextBox Name="TbxServer" PlaceholderText="Your own server, if it is on one"/>
+
+              <ComboBox Name="CobPlatform" HorizontalAlignment="Stretch" AutomationProperties.Name="Platform"/>
+              <TextBlock Text="Links and servers are recognized; choose the platform only if that fails. An owner and name without a server are looked up on GitHub, or on the public server of the chosen platform (gitlab.com, gitea.com, codeberg.org)."
+                         TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
               <Button Name="BtnAddRepo" Click="BtnAddRepo_OnClick" Content="Add Repository" Margin="0 0 0 40"/>
 
               <TextBlock Text="Local files" Classes="SubTitle"/>
@@ -60,14 +67,28 @@
                   <TextBlock Text="Drop installers or archives anywhere on this page to install them." TextWrapping="Wrap" Foreground="#C6DDDE"/>
               </Border>
               
-              <TextBlock Text="Manage Personal Access Token" Classes="SubTitle"/>
+              <TextBlock Text="Access tokens" Classes="SubTitle"/>
               <StackPanel Name="KeyringNotice" IsVisible="False" Spacing="6">
-                  <TextBlock Text="Your keyring is locked, so GitHub is used without your saved token." TextWrapping="Wrap" Foreground="#FFCF80"/>
+                  <TextBlock Text="Your keyring is locked, so your saved access tokens are not used." TextWrapping="Wrap" Foreground="#FFCF80"/>
                   <Button Name="BtnUnlockKeyring" Content="Unlock keyring" Click="BtnUnlockKeyring_OnClick"/>
               </StackPanel>
-              <TextBox Name="TbxPat" PlaceholderText="Personal Access Token"/>
-              <Button Name="BtnSetPat" Click="BtnSetPat_OnClick" Content="Set personal Access Token"/>
-              <Button Name="BtnRemovePat" Click="BtnRemovePat_OnClick" Content="Remove personal Access Token" Background="#EC4C4C"/>
+              <TextBox Name="TbxTokenServer" PlaceholderText="Server (empty for GitHub)"/>
+              <ComboBox Name="CobTokenPlatform" HorizontalAlignment="Stretch" AutomationProperties.Name="Platform of the server"
+                        IsVisible="{Binding #TbxTokenServer.Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+              <TextBox Name="TbxPat" PlaceholderText="Personal access token" PasswordChar="•"/>
+              <Button Name="BtnSetPat" Click="BtnSetPat_OnClick" Content="Save access token"/>
+              <TextBlock Name="TbxSavedTokens" Text="Saved for" FontWeight="SemiBold" IsVisible="False"/>
+              <ItemsControl Name="SavedTokens">
+                  <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="providers:ProviderInstance">
+                          <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,6">
+                              <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                              <Button Grid.Column="1" Content="Remove" FontSize="12" Padding="8,4" Background="#EC4C4C" VerticalAlignment="Center"
+                                      ToolTip.Tip="Remove the access token of this server" Click="BtnRemovePat_OnClick"/>
+                          </Grid>
+                      </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+              </ItemsControl>
             </StackPanel>
           </ScrollViewer>
       </Border>

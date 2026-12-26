@@ -4,25 +4,28 @@ using GithubDownloader.Core.Contracts;
 using GithubDownloader.Core.Installation;
 using GithubDownloader.Core.LocalApplications;
 using GithubDownloader.Core.Models;
+using GithubDownloader.Core.Providers;
 using GithubDownloader.Core.Repositories;
 using LoggerLib;
 using RepoResponse = GithubDownloader.Core.Contracts.RepoResponse;
 
 namespace GithubDownloader.Daemon.Services;
 
-/// <summary>Reads and changes the repository list. Repositories are named by their address, never by their position.</summary>
+/// <summary>Reads and changes the repository list. Repositories are named by their ID or address, never by their position.</summary>
 public sealed class RepositoryService(SharedSettingsService settings, JobQueue queue)
 {
-    public Repo? Find(string url)
+    /// <param name="key">An ID, or an address, of which there can be several entries.</param>
+    public Repo? Find(string key)
     {
-        lock (UpdateManager.RepositoriesLock) return UpdateManager.Repos.FirstOrDefault(repo => repo.Url == url);
+        lock (UpdateManager.RepositoriesLock)
+            return UpdateManager.Repos.FirstOrDefault(repo => repo.Id == key) ?? UpdateManager.Repos.FirstOrDefault(repo => repo.Url == key);
     }
 
     /// <summary>Those of the given repositories that are still tracked, in list order; null or empty means all.</summary>
-    public Repo[] Select(IReadOnlyCollection<string>? urls)
+    public Repo[] Select(IReadOnlyCollection<string>? keys)
     {
         lock (UpdateManager.RepositoriesLock)
-            return UpdateManager.Repos.Where(repo => urls is null || urls.Count == 0 || urls.Contains(repo.Url)).ToArray();
+            return UpdateManager.Repos.Where(repo => keys is null || keys.Count == 0 || keys.Contains(repo.Id) || keys.Contains(repo.Url)).ToArray();
     }
 
     public RepoResponse? Get(string url)
@@ -30,14 +33,14 @@ public sealed class RepositoryService(SharedSettingsService settings, JobQueue q
         lock (UpdateManager.RepositoriesLock) return Find(url) is Repo repo ? RepoContracts.ToResponse(repo) : null;
     }
 
-    public Task<RepoResponse> AddAsync(string url) => AddAsync(() => UpdateManager.AddRepo(url), url);
+    /// <param name="provider">The platform; null to recognize it from the address.</param>
+    public async Task<RepoResponse> AddAsync(string link, ProviderKind? provider = null) => await TrackAsync(await UpdateManager.AddRepo(link, provider));
 
-    public Task<RepoResponse> AddAsync(string publisher, string name) =>
-        AddAsync(() => UpdateManager.AddRepo(publisher, name), $"{publisher}/{name}");
+    public async Task<RepoResponse> AddAsync(AddRepoByNameRequest request) =>
+        await TrackAsync(await UpdateManager.AddRepo(request.PublisherName, request.RepoName, request.Provider, request.Server));
 
-    private async Task<RepoResponse> AddAsync(Func<Task<Repo?>> find, string requested)
+    private async Task<RepoResponse> TrackAsync(Repo repo)
     {
-        Repo repo = await find() ?? throw new KeyNotFoundException($"{requested} was not found on GitHub.");
         ThrowIfTracked(repo);
 
         SharedSettingsResponse defaults = settings.ToResponse();
@@ -48,7 +51,7 @@ public sealed class RepositoryService(SharedSettingsService settings, JobQueue q
 
         lock (UpdateManager.RepositoriesLock)
         {
-            // Another client may have added it while GitHub was asked.
+            // Another client may have added it while the platform was asked.
             ThrowIfTracked(repo);
             UpdateManager.Repos.Add(repo);
             return RepoContracts.ToResponse(repo);
@@ -59,7 +62,7 @@ public sealed class RepositoryService(SharedSettingsService settings, JobQueue q
     {
         lock (UpdateManager.RepositoriesLock)
             if (UpdateManager.Repos.Any(repo => repo.Url == added.Url || repo.Name.Equals(added.Name, StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidOperationException($"{added.Name} is already tracked.");
+                throw new ConflictException($"{added.Name} is already tracked.");
     }
 
     /// <summary>Changes only the given values. Returns null if the repository is not tracked.</summary>
@@ -78,6 +81,17 @@ public sealed class RepositoryService(SharedSettingsService settings, JobQueue q
         {
             if (request.DownloadAssetIndex is int index && (index < -1 || index >= repo.AssetNames.Count))
                 throw new ArgumentException("Asset index is out of range.");
+            if (request.SkipTag is string skip)
+            {
+                if (skip != repo.Tag && !repo.Tags.Contains(skip) || skip is "" or "latest")
+                    throw new ArgumentException($"{repo.Name} has no version '{skip}'. Check for updates to refresh the list.");
+                if (!repo.SkippedTags.Contains(skip)) repo.SkippedTags = [.. repo.SkippedTags, skip];
+            }
+            if (request.UnskipTag is string unskip)
+            {
+                if (!repo.SkippedTags.Contains(unskip)) throw new ArgumentException($"{unskip} is not a skipped version of {repo.Name}.");
+                repo.SkippedTags = repo.SkippedTags.Where(tag => tag != unskip).ToList();
+            }
 
             if (request.DownloadPath is not null) repo.DownloadPath = request.DownloadPath;
             if (request.SaveFileAnyway is bool save) repo.SaveFileAnyway = save;

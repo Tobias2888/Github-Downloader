@@ -3,6 +3,8 @@ using System.Text.Json;
 using FileLib;
 using GithubDownloader.Core.Models;
 using GithubDownloader.Core.Operations;
+using GithubDownloader.Core.Providers;
+using GithubDownloader.Core.Repositories;
 using LoggerLib;
 
 namespace GithubDownloader.Core.Configuration;
@@ -68,7 +70,13 @@ public static class FileManager
             if (File.Exists(ReposConfigFilePath))
             {
                 string jsonString = await File.ReadAllTextAsync(ReposConfigFilePath);
-                UpdateManager.Repos = JsonSerializer.Deserialize<ObservableCollection<Repo>>(jsonString) ?? [];
+                ObservableCollection<Repo> repos = JsonSerializer.Deserialize<ObservableCollection<Repo>>(jsonString) ?? [];
+                foreach (Repo repo in repos)
+                    if (RepositoryAddress.TryParse(repo.Url, repo.Provider, out RepositoryAddress? address)) repo.Provider = address.Instance.Kind;
+                bool changed = RepositoryIds.Ensure(repos, UpdateManager.Repos);
+                UpdateManager.Repos = repos;
+                // IDs must be the same after the next start.
+                if (changed) SaveRepos();
             }
 
             UpdateManager.Repos ??= [];

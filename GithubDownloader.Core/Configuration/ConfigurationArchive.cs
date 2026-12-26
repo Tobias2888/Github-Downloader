@@ -1,4 +1,4 @@
-using GithubDownloader.Core.GitHub;
+using GithubDownloader.Core.Providers;
 using GithubDownloader.Core.LocalApplications;
 using GithubDownloader.Core.Installation.Archives;
 using System.Formats.Tar;
@@ -196,7 +196,7 @@ public static class ConfigurationArchive
     {
         List<Repo>? repos = JsonSerializer.Deserialize<List<Repo>>(json);
         if (repos is null || repos.Any(repo => repo is null)) throw new InvalidDataException("Invalid repository configuration.");
-        GitHubAddress.EnsureOnGitHub(repos);
+        RepositoryAddress.EnsureSupported(repos);
         return repos;
     }
 

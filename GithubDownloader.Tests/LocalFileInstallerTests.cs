@@ -203,10 +203,10 @@ public sealed class LocalFileInstallerTests : IDisposable
         string text = Path.Combine(_root, "notes.txt");
         await File.WriteAllTextAsync(text, "no installer");
         Task<DaemonClient> Connect() => throw new InvalidOperationException("must not connect");
-        Assert.Equal(2, await ArgInstallLocal.ExecuteAsync(["install-local"], output, error, Connect));
-        Assert.Equal(2, await ArgInstallLocal.ExecuteAsync(["install-local", "file.zip", "--wrong", "folder"], output, error, Connect));
-        Assert.Equal(1, await ArgInstallLocal.ExecuteAsync(["install-local", "does-not-exist.zip"], output, error, Connect));
-        Assert.Equal(2, await ArgInstallLocal.ExecuteAsync(["install-local", text], output, error, Connect));
+        Assert.Equal(2, await ArgInstallLocal.ExecuteAsync(["install-local"], new GithubDownloader.Cli.CliOutput(output, error), Connect));
+        Assert.Equal(2, await ArgInstallLocal.ExecuteAsync(["install-local", "file.zip", "--wrong", "folder"], new GithubDownloader.Cli.CliOutput(output, error), Connect));
+        Assert.Equal(1, await ArgInstallLocal.ExecuteAsync(["install-local", "does-not-exist.zip"], new GithubDownloader.Cli.CliOutput(output, error), Connect));
+        Assert.Equal(2, await ArgInstallLocal.ExecuteAsync(["install-local", text], new GithubDownloader.Cli.CliOutput(output, error), Connect));
         Assert.DoesNotContain("Local file installed.", output.ToString());
     }
 

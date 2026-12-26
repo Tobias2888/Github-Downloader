@@ -1,15 +1,25 @@
 # CLI reference
 
-Repository and asset IDs are zero-based list positions. Use `ghd --help` for all commands.
+Use `ghd --help` for all commands.
+
+A repository is named by its ID, such as `r1f3a9c2e`, or by its position in the list, starting at 0. `ghd list repos` shows both. The ID never changes, while the position does when repositories are sorted or removed, so use the ID in scripts. Assets are named by their position in `ghd list assets`.
 
 ```bash
 ghd add https://github.com/owner/repository
+ghd add https://gitlab.com/group/subgroup/project
+ghd add https://git.example.org/owner/project --provider forgejo   # if it is not recognized
+ghd add group/subgroup project --provider gitlab                  # on gitlab.com
+ghd add owner project --server git.example.org                    # on your own server
 ghd list repos
 ghd list assets 0
 ghd repo 0 set-asset 1
 ghd repo 0 set-asset-rule "*linux*x64*.AppImage"
+ghd repo 0 skip                   # do not offer this version; "unskip v2.0" allows it again
 ghd check
 ghd update --all
+ghd update 0 --dry-run            # only show what would be done
+ghd pat set --server https://git.example.org
+ghd pat list
 ghd reinstall 0
 ghd install-local "/path/to/package.deb"
 ghd history
@@ -17,7 +27,94 @@ ghd --gui
 ghd crash-reports crashes
 ```
 
-The exit code is 0 if the command succeeded, 1 if it failed and 2 if it was used wrongly. `ghd check` and `ghd update` also return 1 if any repository could not be checked, even if others were updated.
+[Platforms and access tokens](usage.md#platforms) · [Skipping versions](usage.md#skipping-versions)
+
+## Scripts
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | The action failed or was cancelled |
+| 2 | Invalid arguments |
+| 3 | There is no such repository |
+| 4 | A platform (such as GitHub) could not be reached or refused the request |
+
+With several repositories, 1 means that at least one download or installation failed. 4 means that at least one repository could not be checked but nothing else failed; the others were still updated. If a repository cannot be checked, `ghd update` can still install the last known release. Excluded repositories and skipped versions are no failure with `--all`. `ghd update <id>` fails with 1 if the offered version is skipped, unless you add `--allow-skipped`.
+
+### JSON
+
+`--json` works with `list`, `repo`, `add`, `remove`, `check`, `update`, `reinstall` and `install-local`. Standard output then contains exactly one JSON object, also if the command fails. Progress and messages go to standard error. Access tokens are never part of it. (`ghd history --json` has its own format: a list of entries.)
+
+Every object has:
+
+| Field | Content |
+|---|---|
+| `exitCode` | the exit code of the command |
+| `error` | why it failed, or `null` |
+
+The other fields depend on the command and are missing if it failed too early:
+
+| Command | Fields |
+|---|---|
+| `list repos` | `repositories`: list of repositories |
+| `list assets` | `id`; `assets`: list of `index`, `name`, `selected` |
+| `list versions` | `id`; `versions`: list of `version`, `selected`, `installed`, `skipped`, newest first |
+| `repo` | `repository`: the repository after the change |
+| `add`, `remove` | `action`, `repository` |
+| `check` | `action`; `repositories`: list of results |
+| `update`, `reinstall` | `action`, `dryRun`; `repositories`: list of results, or of plans with `--dry-run` |
+| `install-local` | `action`, `file` |
+
+**Repository:** `id`, `position`, `name`, `provider` (`github`, `gitlab`, `gitea`, `forgejo`), `webUrl`, `description`, `installedVersion`, `offeredVersion`, `updateAvailable`, `offeredVersionSkipped`, `releaseDate`, `selectedVersion` (`latest` or a version), `channel` (`stable`, `prerelease`), `skippedVersions`, `excludedFromUpdateAll`, `downloadPath`, `assetRule`, `selectedAsset`, `assetStatus`. Unknown versions are empty texts.
+
+**Result:** `id`, `name`, `status`, `message`, `checkError`, `installedVersion`, `offeredVersion`, `updateAvailable`. The versions are those after the command. `status` is `succeeded`, `failed`, `partialFailure`, `skipped` (nothing was to be done, `message` says why) or `interrupted`. `checkError` says why the newest release is not known, or is `null`.
+
+**Plan:** `id`, `name`, `status`, `installedVersion`, `offeredVersion`, `fileName`, `action`, `message`, `checkError`.
+
+- `status`: `update`, `reinstall`, `upToDate`, `excluded`, `skippedVersion`, `noRelease` or `noFile` (no file is selected)
+- `action`: `extract`, `installDeb`, `installArch`, `installAppImage`, `runInstaller` or `save`; `null` if nothing would be done
+
+Later versions can add fields, but keep these.
+
+### Dry runs
+
+`ghd update` and `ghd reinstall` with `--dry-run` show which version and file would be used and what would be done. They download and install nothing and do not change the repositories. The exit code is the one the command would probably have.
+
+To know the current releases, a dry run asks the platform. These requests only read, but count towards its limit of requests:
+
+| Platform | Request |
+|---|---|
+| GitHub | `GET /repos/{owner}/{repo}/releases`; for a selected version also `…/releases/tags/{tag}` |
+| GitLab | `GET /projects/{path}/releases`; also `…/releases/{tag}` |
+| Gitea, Forgejo | `GET /repos/{owner}/{repo}/releases`; also `…/releases/tags/{tag}` |
+
+As with every command, the background service is started if it does not run, and the log is written.
+
+### Examples
+
+These use [jq](https://jqlang.org).
+
+```bash
+# The ID of a repository, for later commands
+id=$(ghd list repos --json | jq -r '.repositories[] | select(.name == "owner/app") | .id')
+
+# Repositories with an update
+ghd check --json 2>/dev/null | jq -r '.repositories[] | select(.updateAvailable) | "\(.name) \(.offeredVersion)"'
+
+# Update everything and report what failed
+result=$(ghd update --all --json 2>/dev/null)
+case $? in
+  0) echo "Everything is up to date." ;;
+  4) echo "Not every repository could be checked:"
+     echo "$result" | jq -r '.repositories[] | select(.checkError) | "\(.name): \(.checkError)"' ;;
+  *) echo "$result" | jq -r '.error, (.repositories[]? | select(.status == "failed") | "\(.name): \(.message)")' ;;
+esac
+
+# Ask before an update
+ghd update "$id" --dry-run && read -rp "Continue? [y/N] " answer && [ "$answer" = y ] && ghd update "$id"
+```
 
 ## Background service
 

@@ -239,10 +239,26 @@ public partial class App : Application
         return succeeded;
     }
 
-    public Task<bool> UpdateRepoAsync(Repo repo, bool reinstall = false, bool checkForUpdates = false)
+    /// <summary>Installs the offered version; asks first if the user has marked it as skipped.</summary>
+    public async Task<bool> UpdateRepoAsync(Repo repo, bool reinstall = false, bool checkForUpdates = false)
     {
         _ = Logger.LogI(reinstall ? "Repository reinstall requested" : "Repository update requested");
-        return RunJobAsync(new StartJobRequest(reinstall ? JobKinds.Reinstall : JobKinds.Update, [repo.Url], CheckFirst: checkForUpdates));
+        bool skipped = repo.IsOfferedVersionSkipped;
+        if (skipped && !await ConfirmSkippedVersionAsync(repo)) return false;
+        // Another check could offer a version that the user was not asked about.
+        return await RunJobAsync(new StartJobRequest(reinstall ? JobKinds.Reinstall : JobKinds.Update, [repo.Id],
+            CheckFirst: checkForUpdates && !skipped, AllowSkipped: skipped));
+    }
+
+    private async Task<bool> ConfirmSkippedVersionAsync(Repo repo)
+    {
+        if (MainWindow is null) return false;
+        string tag = repo.Tag;
+        if (!await Views.ConfirmDialog.ShowAsync(MainWindow, $"{tag} is marked as skipped. Install it anyway?",
+                $"This installs {tag} of {repo.Name}. The version stays on the list of skipped versions.", "Install anyway")) return false;
+        if (repo.Tag == tag) return true;
+        ShowProblem($"{repo.Name} offers another version now. Nothing was installed.");
+        return false;
     }
 
     public async Task ReinstallAllReposAsync()
@@ -275,7 +291,7 @@ public partial class App : Application
             return;
         }
         _ = Logger.LogI("Repository uninstall confirmed");
-        await RunJobAsync(new StartJobRequest(JobKinds.Uninstall, [repo.Url], PackageName: package));
+        await RunJobAsync(new StartJobRequest(JobKinds.Uninstall, [repo.Id], PackageName: package));
     }
 
     /// <summary>Closes the app. Running jobs belong to the daemon and go on.</summary>
@@ -389,7 +405,7 @@ public partial class App : Application
     }
 
     internal static bool HasAvailableUpdates(IEnumerable<Repo> repositories) =>
-        repositories.Any(repo => repo.HasRelease && !repo.IsUpToDate);
+        repositories.Any(repo => repo.HasUpdate);
     
     // Windows' taskbar is light by default, where the light icon alone cannot be seen; "tile" has a dark background.
     private static WindowIcon LoadTrayIcon(bool hasUpdates) => new(new Bitmap(AssetLoader.Open(new(Path.Join(ResPath,

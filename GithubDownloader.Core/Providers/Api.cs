@@ -4,18 +4,29 @@ using System.Net.Http.Headers;
 using FileLib;
 using LoggerLib;
 
-namespace GithubDownloader.Core.GitHub;
+namespace GithubDownloader.Core.Providers;
+
+/// <summary>An access token together with the only server it may be sent to.</summary>
+public sealed record Credential(ProviderInstance Server, string Token)
+{
+    // Records print every property by default.
+    public override string ToString() => nameof(Credential);
+}
+
+/// <summary>A download failed for a reason worth telling the user.</summary>
+public sealed class DownloadException(string message) : IOException(message);
 
 public static class Api
 {
     /// <summary>How long a download may receive nothing before it fails. A slow download may take as long as it needs.</summary>
     internal static readonly TimeSpan InactivityTimeout = TimeSpan.FromSeconds(60);
 
-    private static readonly HttpClient Client = CreateClient(TimeSpan.FromSeconds(30));
+    // Lists of releases are several megabytes for some projects, and a tenth of that compressed. Downloads stay as they are.
+    private static readonly HttpClient Client = CreateClient(TimeSpan.FromSeconds(30), System.Net.DecompressionMethods.All);
 
-    private static HttpClient CreateClient(TimeSpan timeout)
+    private static HttpClient CreateClient(TimeSpan timeout, System.Net.DecompressionMethods decompression = System.Net.DecompressionMethods.None)
     {
-        HttpClient client = new()
+        HttpClient client = new(new HttpClientHandler { AutomaticDecompression = decompression })
         {
             Timeout = timeout,
         };
@@ -27,20 +38,21 @@ public static class Api
 
     /// <summary>
     /// Every request gets the token here, so that an imported or changed address cannot send it to another server.
-    /// The handler drops it by itself when GitHub redirects a download.
+    /// All platforms accept this header, and the handler drops it by itself on every redirect. It would not drop
+    /// headers of a platform's own, such as GitLab's PRIVATE-TOKEN.
     /// </summary>
-    private static void Authorize(HttpRequestMessage request, string token)
+    private static void Authorize(HttpRequestMessage request, Credential? credential)
     {
-        if (string.IsNullOrEmpty(token)) return;
-        if (GitHubAddress.MayReceiveToken(request.RequestUri))
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        else _ = Logger.LogW("The access token was not sent: the address is not GitHub's API");
+        if (credential is null || credential.Token.Length == 0) return;
+        if (credential.Server.MayReceiveToken(request.RequestUri))
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential.Token);
+        else _ = Logger.LogW("The access token was not sent: it was saved for another server");
     }
 
-    public static Task<HttpResponseMessage?> GetRequest(string url, string token = "") =>
-        GetRequest(Client, url, token);
+    public static Task<HttpResponseMessage?> GetRequest(string url, Credential? credential = null) =>
+        GetRequest(Client, url, credential);
 
-    internal static async Task<HttpResponseMessage?> GetRequest(HttpClient client, string url, string token = "",
+    internal static async Task<HttpResponseMessage?> GetRequest(HttpClient client, string url, Credential? credential = null,
         CancellationToken cancellationToken = default)
     {
         const int attempts = 2;
@@ -49,14 +61,14 @@ public static class Api
             try
             {
                 using HttpRequestMessage request = new(HttpMethod.Get, url);
-                Authorize(request, token);
+                Authorize(request, credential);
 
                 HttpResponseMessage response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
                 if (attempt < attempts && (response.StatusCode == System.Net.HttpStatusCode.RequestTimeout
                     || (int)response.StatusCode >= 500))
                 {
                     response.Dispose();
-                    _ = Logger.LogD("Retrying a temporary GitHub API failure");
+                    _ = Logger.LogD("Retrying a temporary API failure");
                     await Task.Delay(250, cancellationToken).ConfigureAwait(false);
                     continue;
                 }
@@ -69,14 +81,14 @@ public static class Api
             catch (Exception exception) when (attempt < attempts
                 && exception is OperationCanceledException or HttpRequestException)
             {
-                _ = Logger.LogD("Retrying a GitHub API request after a timeout or connection failure");
+                _ = Logger.LogD("Retrying an API request after a timeout or connection failure");
                 await Task.Delay(250, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception)
             {
                 _ = Logger.LogE(exception is OperationCanceledException
-                    ? "GitHub API request timed out after retry"
-                    : $"GitHub API request failed ({exception.GetType().Name})");
+                    ? "API request timed out after retry"
+                    : $"API request failed ({exception.GetType().Name})");
                 return null;
             }
         }
@@ -84,28 +96,28 @@ public static class Api
     }
 
     /// <exception cref="TimeoutException">The server stopped sending data.</exception>
-    public static async Task DownloadFileAsync(string url, string outputPath, string token = "", IProgress<double>? progress = null,
+    public static async Task DownloadFileAsync(string url, string outputPath, Credential? credential = null, IProgress<double>? progress = null,
         Action<DownloadProgress>? transferProgress = null, CancellationToken cancellationToken = default)
     {
         // The inactivity timeout replaces the client's own, which would not cover the file itself.
         using HttpClient client = CreateClient(Timeout.InfiniteTimeSpan);
-        await DownloadFileAsync(client, url, outputPath, token, progress, transferProgress, InactivityTimeout, cancellationToken);
+        await DownloadFileAsync(client, url, outputPath, credential, progress, transferProgress, InactivityTimeout, cancellationToken);
     }
 
-    internal static async Task DownloadFileAsync(HttpClient client, string url, string outputPath, string token, IProgress<double>? progress,
+    internal static async Task DownloadFileAsync(HttpClient client, string url, string outputPath, Credential? credential, IProgress<double>? progress,
         Action<DownloadProgress>? transferProgress, TimeSpan inactivityTimeout, CancellationToken cancellationToken)
     {
         _ = Logger.LogI("Asset download started");
         try
         {
             using HttpRequestMessage request = new(HttpMethod.Get, url);
-            Authorize(request, token);
+            Authorize(request, credential);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
 
             using HttpResponseMessage response = await WithinAsync(inactivityTimeout,
                 timeout => client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout), cancellationToken);
-            response.EnsureSuccessStatusCode();
-        
+            ThrowIfNoFile(response, url);
+
             long? totalBytes = response.Content.Headers.ContentLength;
 
             string outputDirectory = Path.GetDirectoryName(Path.GetFullPath(outputPath))!;
@@ -127,6 +139,20 @@ public static class Api
             _ = Logger.LogE($"Asset download failed ({exception.GetType().Name})");
             throw;
         }
+    }
+
+    /// <summary>A server that wants a login often answers with its sign-in page, which must not be saved as the file.</summary>
+    /// <exception cref="DownloadException">The answer is not the requested file.</exception>
+    private static void ThrowIfNoFile(HttpResponseMessage response, string url)
+    {
+        const string advice = "If the project is private, check the access token for this server.";
+        int status = (int)response.StatusCode;
+        if (!response.IsSuccessStatusCode)
+            throw new DownloadException($"Download failed: the server answered with HTTP {status}." + (status is 401 or 403 or 404 ? $" {advice}" : " Try again later."));
+        bool isPage = response.Content.Headers.ContentType?.MediaType is "text/html" or "application/xhtml+xml";
+        string path = Uri.TryCreate(url, UriKind.Absolute, out Uri? address) ? address.AbsolutePath : url;
+        if (isPage && !path.EndsWith(".html", StringComparison.OrdinalIgnoreCase) && !path.EndsWith(".htm", StringComparison.OrdinalIgnoreCase))
+            throw new DownloadException($"Download failed: the server sent a web page instead of the file. {advice}");
     }
 
     private static async Task<T> WithinAsync<T>(TimeSpan limit, Func<CancellationToken, Task<T>> run, CancellationToken cancellationToken)

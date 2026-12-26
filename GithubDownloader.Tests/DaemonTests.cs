@@ -305,7 +305,7 @@ public sealed class DaemonTests
         {
             using HttpResponseMessage refused = await client.PostAsJsonAsync("api/config/import", new ImportConfigRequest(file), ContractJson.Options);
             Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
-            Assert.Contains("The address of owner/bad does not belong to GitHub", await refused.Content.ReadAsStringAsync());
+            Assert.Contains("The address of owner/bad does not belong to a supported platform", await refused.Content.ReadAsStringAsync());
         }
         Assert.Equal("owner/one", Assert.Single((await SendAsync<ReposListResponse>(client, HttpMethod.Get, "api/repositories")).Repos).Name);
         Assert.Equal("owner/one", Assert.Single(daemon.ReadRepositories()).Name);

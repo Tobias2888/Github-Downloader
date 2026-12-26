@@ -103,9 +103,7 @@ public partial class RepoDetailsView : UserControl
             await RefreshReleaseAsync();
         };
         
-        TbxVersion.DataContext = repo;
-        TbxVersion.Bind(TextBlock.TextProperty, new Binding(nameof(repo.CurrentVersion)));
-        TbxVersion.Bind(IsVisibleProperty, new Binding(nameof(repo.IsUpToDate)));
+        ShowVersions(repo);
         
         TbxUpdateVersion.DataContext = repo;
         TbxUpdateVersion.Bind(
@@ -119,7 +117,7 @@ public partial class RepoDetailsView : UserControl
                     new Binding(nameof(repo.Tag)),
                 }
             });
-        TbxUpdateVersion.Bind(IsVisibleProperty, new Binding("!" + nameof(repo.IsUpToDate)));
+        TbxUpdateVersion.Bind(IsVisibleProperty, new Binding(nameof(repo.HasUpdate)));
 
         TbxGithubLink.DataContext = repo;
         TbxGithubLink.Bind(TextBlock.TextProperty, new Binding(nameof(repo.GitHubLink)));
@@ -171,6 +169,7 @@ public partial class RepoDetailsView : UserControl
         if (e.PropertyName is nameof(Repo.SelectedAssetName) or nameof(Repo.SaveFileAnyway))
             UpdateDownloadSettingsVisibility();
         if (e.PropertyName is nameof(Repo.Tags) or nameof(Repo.TargetTag) or nameof(Repo.IncludePrereleases)) ShowRelease(repo);
+        if (e.PropertyName is nameof(Repo.Tag) or nameof(Repo.CurrentVersion) or nameof(Repo.SkippedTags) or nameof(Repo.HasUpdate)) ShowVersions(repo);
         if (e.PropertyName == nameof(Repo.NewFileName) && TbxRenameFile.Text != repo.NewFileName)
         {
             // Changed in another interface.
@@ -207,14 +206,14 @@ public partial class RepoDetailsView : UserControl
         if (_repoDetailsViewModel.Repo is not Repo repo || TopLevel.GetTopLevel(this) is not Window owner) return;
         App application = (App)Application.Current!;
         DesktopEntryArgumentsDialog dialog = new(repo.DesktopEntryArguments, arguments =>
-            application.Session.Client.UpdateRepositoryAsync(repo.Url, new UpdateRepoRequest(DesktopEntryArguments: arguments)));
+            application.Session.Client.UpdateRepositoryAsync(repo.Id, new UpdateRepoRequest(DesktopEntryArguments: arguments)));
         await dialog.ShowDialog(owner);
     }
 
     private async Task RefreshReleaseAsync()
     {
         if (_repoDetailsViewModel.Repo is not Repo repo) return;
-        await ((App)Application.Current!).RunJobAsync(new StartJobRequest(JobKinds.Search, [repo.Url]), showNotification: false);
+        await ((App)Application.Current!).RunJobAsync(new StartJobRequest(JobKinds.Search, [repo.Id]), showNotification: false);
     }
 
     private void ShowRelease(Repo repo)
@@ -227,6 +226,20 @@ public partial class RepoDetailsView : UserControl
             CobVersion.SelectedItem = repo.TargetTag;
         }
         finally { _refreshingVersion = false; }
+    }
+
+    /// <summary>Says which version is installed and which are skipped, so that they cannot be mixed up.</summary>
+    private void ShowVersions(Repo repo)
+    {
+        string version = repo.CurrentVersion;
+        string installed = version.Length == 0 ? "Not installed"
+            : $"{(repo.IsDownloadOnly && repo.LastDownloadTag.Length > 0 ? "Downloaded" : "Installed")}: {version}";
+        TbxVersion.Text = installed;
+        TbxVersion.IsVisible = !repo.HasUpdate;
+        BtnSkip.Content = $"Skip {repo.Tag}";
+        TbxSkippedOffer.Text = $"{repo.Tag} is marked as skipped, so it is not offered as an update. You are asked before it is installed.";
+        TbxSkippedHint.Text = $"These versions are not offered as updates. {installed}"
+            + (repo.SkippedTags.Contains(version) ? ". It is on this list too, but stays installed." : ".");
     }
 
     private void PopulateChangelog(string? text)
@@ -258,20 +271,32 @@ public partial class RepoDetailsView : UserControl
             }
 
             // Add issue links after parsing, preserving Markdown links and code spans.
-            CInline[] content = GitHubIssueLinker.Linkify(block.Content, baseUrl, OpenUrl).ToArray();
+            CInline[] content = GitHubIssueLinker.Linkify(block.Content, baseUrl, repo.Provider, OpenUrl).ToArray();
             block.Content.Clear();
             block.Content.AddRange(content);
         }
     }
 
+    /// <summary>Links come from the platform and the author of the changelog. Any other scheme could start a program.</summary>
+    internal static bool TryGetWebAddress(string? url, out string address)
+    {
+        bool valid = Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp);
+        address = valid ? uri!.AbsoluteUri : "";
+        return valid;
+    }
+
     private static void OpenUrl(string url)
     {
-        if (string.IsNullOrEmpty(url)) return;
+        if (!TryGetWebAddress(url, out string address))
+        {
+            _ = Logger.LogW("A repository link was not opened because it is not a web address");
+            return;
+        }
 
         _ = Logger.LogI("Opening repository link in browser");
         Process.Start(new ProcessStartInfo
         {
-            FileName = url,
+            FileName = address,
             UseShellExecute = true
         });
     }
@@ -330,6 +355,24 @@ public partial class RepoDetailsView : UserControl
     {
         if (_repoDetailsViewModel.Repo is not Repo repo) return;
         await ((App)Application.Current!).UpdateRepoAsync(repo, reinstall, true);
+    }
+
+    private async void BtnSkip_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (_repoDetailsViewModel.Repo is Repo repo) await ChangeSkippedAsync(repo, new UpdateRepoRequest(SkipTag: repo.Tag));
+    }
+
+    private async void BtnUnskip_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (_repoDetailsViewModel.Repo is Repo repo && sender is Button { DataContext: string tag })
+            await ChangeSkippedAsync(repo, new UpdateRepoRequest(UnskipTag: tag));
+    }
+
+    /// <summary>The daemon then looks for the release to offer by itself.</summary>
+    private static async Task ChangeSkippedAsync(Repo repo, UpdateRepoRequest request)
+    {
+        App application = (App)Application.Current!;
+        await application.TryAsync(() => application.Session.Client.UpdateRepositoryAsync(repo.Id, request));
     }
 
     private async void BtnUninstall_OnClick(object? sender, RoutedEventArgs e)

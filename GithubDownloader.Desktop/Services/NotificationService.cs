@@ -14,7 +14,7 @@ public class NotificationService
     private readonly Func<NotificationSettings> _settings;
     private readonly Func<string, Task<bool>> _send;
     private readonly Func<DateTime> _now;
-    private readonly HashSet<(string Name, string Tag)> _announced = [];
+    private readonly HashSet<(string Id, string Name, string Tag)> _announced = [];
     private DateTime? _lastUpdateNotification;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -31,9 +31,9 @@ public class NotificationService
         if (!await _gate.WaitAsync(0)) return;
         try
         {
-            HashSet<(string Name, string Tag)> available = repositories
-                .Where(repo => !repo.ExcludedFromDownloadAll && !repo.IsUpToDate && !string.IsNullOrEmpty(repo.Tag))
-                .Select(repo => (repo.Name, repo.Tag)).ToHashSet();
+            HashSet<(string Id, string Name, string Tag)> available = repositories
+                .Where(repo => !repo.ExcludedFromDownloadAll && repo.HasUpdate)
+                .Select(repo => (repo.Id, repo.Name, repo.Tag)).ToHashSet();
             _announced.IntersectWith(available);
             if (available.Count == 0)
             {
