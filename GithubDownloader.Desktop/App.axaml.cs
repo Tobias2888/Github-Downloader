@@ -39,7 +39,9 @@ public partial class App : Application
     /// <summary>Asks which of the extracted files starts an app.</summary>
     internal Func<string, IReadOnlyList<string>, Task<string?>> SelectExecutable { get; set; }
     
+    /// <summary>Null while the app is only in the tray: a hidden window would keep all of its memory.</summary>
     public MainWindow? MainWindow;
+    private WindowPlacement? _lastPlacement;
     private TrayIcon _trayIcon = new();
     private readonly DispatcherTimer _notificationTimer = new() { Interval = TimeSpan.FromMinutes(1) };
     public NotificationService Notifications { get; }
@@ -151,7 +153,7 @@ public partial class App : Application
 
         if (MainWindow is null)
         {
-            MainWindow = new();
+            MainWindow = new(_lastPlacement);
             if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
                 desktop.MainWindow = MainWindow;
         }
@@ -161,6 +163,27 @@ public partial class App : Application
         MainWindow.Show();
         MainWindow.Activate();
         _ = AskForCrashReportingConsentAsync(MainWindow);
+    }
+
+    /// <summary>Called when the main window was closed to the tray.</summary>
+    internal void MainWindowClosed(MainWindow window, WindowPlacement placement)
+    {
+        if (MainWindow != window) return;
+        _ = Logger.LogI("Main window closed to tray");
+        MainWindow = null;
+        _lastPlacement = placement;
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) desktop.MainWindow = null;
+        MainViewModel.SwitchPage(ViewNames.Home);
+        _ = ReleaseMemoryInTrayAsync();
+    }
+
+    private static readonly TimeSpan MemoryReleaseDelay = TimeSpan.FromSeconds(2);
+
+    /// <summary>Releases what the window needed, unless it is opened again right away.</summary>
+    private async Task ReleaseMemoryInTrayAsync()
+    {
+        await Task.Delay(MemoryReleaseDelay);
+        if (MainWindow is null) await MemoryRelease.RunAsync();
     }
 
     private bool _askingCrashReportingConsent;
@@ -386,6 +409,8 @@ public partial class App : Application
 
         _notificationTimer.Tick += async (_, _) => await Notifications.NotifyUpdatesAvailableAsync(Session.Repos);
         _notificationTimer.Start();
+        // Started hidden: the start itself also leaves memory behind.
+        await ReleaseMemoryInTrayAsync();
     }
 
     private static readonly TimeSpan ConnectionWait = TimeSpan.FromSeconds(2);
@@ -432,9 +457,7 @@ public partial class App : Application
             switch (MainWindow?.IsVisible)
             {
                 case true: 
-                    _ = Logger.LogI("Hiding main window");
-                    MainWindow.Hide(); 
-                    MainViewModel.SwitchPage(ViewNames.Home);
+                    MainWindow.Close();
                     break;
                 default: ShowMainWindow(); break;
             }

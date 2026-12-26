@@ -9,6 +9,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>GithubDownloader.Daemon</RootNamespace>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- The web SDK's defaults are for busy servers and keep a lot of memory; this daemon is idle most of the time. -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
   </PropertyGroup>
 
   <ItemGroup>

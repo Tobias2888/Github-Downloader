@@ -77,6 +77,19 @@ public sealed class AssetSelectionTests
     }
 
     [Fact]
+    public void ManyDifferentRulesKeepMatchingTheirOwnFiles()
+    {
+        for (int round = 0; round < 2; round++)
+            for (int number = 0; number < 200; number++)
+            {
+                string rule = $"*-{number}.{{zip,deb}} !*beta*";
+                Assert.True(AssetSelection.Matches($"tool-{number}.deb", rule));
+                Assert.False(AssetSelection.Matches($"tool-{number + 1}.deb", rule));
+                Assert.False(AssetSelection.Matches($"tool-beta-{number}.zip", rule));
+            }
+    }
+
+    [Fact]
     public void ExclusionsResolveVersionedVariantsAndSurviveExportImport()
     {
         Repo repo = NewRepo();

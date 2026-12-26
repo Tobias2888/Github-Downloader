@@ -52,13 +52,15 @@ publish() {
     local project="$1" runtime="$2" destination="$3" single_file="$4"
     local project_file="../$project/$project.csproj"
     show_title "Publishing $project ($runtime)"
-    dotnet restore "$project_file" -r "$runtime"
+    # Compiled ahead of time, the programs start faster and need less memory for compiling while they run.
+    dotnet restore "$project_file" -r "$runtime" /p:PublishReadyToRun=true
     dotnet publish "$project_file" \
         --no-restore \
         -c Release \
         -r "$runtime" \
         --self-contained true \
         --output "$destination" \
+        /p:PublishReadyToRun=true \
         "/p:PublishSingleFile=$single_file"
 }
 
