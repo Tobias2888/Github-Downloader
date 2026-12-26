@@ -232,8 +232,11 @@ public sealed class DesktopProviderTests(RepositoryDragApplication application)
             owner.Text = "owner";
             home.FindControl<TextBox>("TbxRepo")!.Text = "app";
             home.FindControl<TextBox>("TbxServer")!.Text = server.Url;
-            Click(home.FindControl<Button>("BtnAddRepo")!);
+            Button add = home.FindControl<Button>("BtnAddRepo")!;
+            Click(add);
             await DesktopConnection.UntilAsync(() => session.Repos.Count == 1, "the repository is added");
+            // The event can arrive before the answer to the request, which must not be cut off by the end of the test.
+            await DesktopConnection.UntilAsync(() => add.IsEnabled, "the request is answered");
             Assert.Equal(ProviderKind.Forgejo, session.Repos[0].Provider);
             window.Close();
         }, CancellationToken.None);
