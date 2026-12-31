@@ -33,6 +33,8 @@ internal abstract class ReleaseProvider
     internal virtual string ReleasesUrl(RepositoryAddress address, int page) =>
         $"{RepositoryUrl(address)}/releases?per_page={PageSize}{(page == 1 ? "" : $"&page={page}")}";
     internal abstract string ReleaseUrl(RepositoryAddress address, string tag);
+    /// <summary>Where to ask for the release that the maintainers marked as the latest, or null if the platform has no such mark.</summary>
+    internal virtual string? LatestReleaseUrl(RepositoryAddress address) => null;
     internal abstract RepositoryDetails? ParseRepository(string json);
     internal abstract Release? ParseRelease(string json);
     internal abstract IReadOnlyList<Release>? ParseReleases(string json);
@@ -81,6 +83,8 @@ internal abstract class ReleaseProvider
 
     private sealed class GitHubProvider : GitHubFormat
     {
+        internal override string LatestReleaseUrl(RepositoryAddress address) => $"{RepositoryUrl(address)}/releases/latest";
+
         // The API address also works for private repositories.
         protected override string AssetUrl(Assets asset) => asset.url;
     }

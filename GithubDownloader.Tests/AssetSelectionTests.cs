@@ -319,7 +319,7 @@ public sealed class AssetSelectionTests
         repo.DownloadAssetIndex = 1;
         repo.AssetRule = "*linux*.zip";
         Assert.True(await UpdateManager.SearchForUpdates(repo, _ => { }, url =>
-            Task.FromResult<HttpResponseMessage?>(JsonResponse("""
+            Task.FromResult<HttpResponseMessage?>(url.EndsWith("/releases/latest") ? new HttpResponseMessage(HttpStatusCode.NotFound) : JsonResponse("""
                 [{"tag_name":"v2","body":"notes","published_at":"2026-10-16","assets":[
                   {"name":"v2-linux.zip","url":"linux-url"},
                   {"name":"v2-windows.zip","url":"windows-url"}]}]
