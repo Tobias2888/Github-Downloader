@@ -32,6 +32,59 @@ public sealed class ReleaseChannelTests
         Assert.Equal("installed", stable.CurrentInstallTag);
     }
 
+    [Fact]
+    public async Task StableChannelFollowsTheReleaseMarkedAsLatest()
+    {
+        Response marked = Release("v2", "2026-12-18");
+        Response[] releases = [Release("v4-android", "2026-12-24"), Release("v3-android", "2026-12-19"), marked, Release("v1", "2026-11-22")];
+        Repo stable = NewRepo();
+        Assert.True(await Check(stable, releases, marked));
+        Assert.Equal("v2", stable.Tag);
+        Assert.Equal(new[] { "latest", "v4-android", "v3-android", "v2", "v1" }, stable.Tags);
+
+        // Later releases were left unmarked on purpose, so skipping the marked one leads to an earlier one.
+        stable.SkippedTags = ["v2"];
+        Assert.True(await Check(stable, releases, marked));
+        Assert.Equal("v1", stable.Tag);
+
+        Repo preview = NewRepo();
+        preview.IncludePrereleases = true;
+        Assert.True(await Check(preview, releases, marked));
+        Assert.Equal("v4-android", preview.Tag);
+    }
+
+    [Theory]
+    [InlineData(false, "latest", true)]
+    [InlineData(true, "latest", false)]
+    [InlineData(false, "v1", false)]
+    public async Task TheMarkedReleaseIsOnlyRequestedWhenItIsNeeded(bool includePrereleases, string target, bool expected)
+    {
+        Repo repo = NewRepo();
+        repo.IncludePrereleases = includePrereleases;
+        repo.TargetTag = target;
+        List<string> requests = [];
+        Assert.True(await UpdateManager.SearchForUpdates(repo, _ => { }, url =>
+        {
+            requests.Add(url);
+            Response release = Release("v1", "2026-10-18");
+            return Task.FromResult<HttpResponseMessage?>(url.Contains("?per_page") ? Json(new[] { release }) : Json(release));
+        }));
+        Assert.Equal("v1", repo.Tag);
+        Assert.Equal(expected, requests.Contains("https://api.github.com/repos/owner/repo/releases/latest"));
+    }
+
+    [Fact]
+    public async Task FailureToFindTheMarkedReleasePreservesPreviousRelease()
+    {
+        Repo repo = NewRepo();
+        repo.Tag = "cached";
+        Assert.False(await UpdateManager.SearchForUpdates(repo, _ => { }, url =>
+            Task.FromResult<HttpResponseMessage?>(IsLatest(url)
+                ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                : Json(new[] { Release("newest", "2026-10-18") }))));
+        Assert.Equal("cached", repo.Tag);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -44,6 +97,7 @@ public sealed class ReleaseChannelTests
         List<string> requests = [];
         Assert.True(await UpdateManager.SearchForUpdates(repo, _ => { }, url =>
         {
+            if (IsLatest(url)) return NotFound();
             requests.Add(url);
             return Task.FromResult<HttpResponseMessage?>(Json(url.Contains("page=2")
                 ? new[] { Release("newest", "2026-10-18") } : first));
@@ -59,6 +113,7 @@ public sealed class ReleaseChannelTests
         int requests = 0;
         Assert.True(await UpdateManager.SearchForUpdates(repo, _ => { }, url =>
         {
+            if (IsLatest(url)) return NotFound();
             requests++;
             HttpResponseMessage response = Json(new[] { Release(requests == 1 ? "old" : "new", requests == 1 ? "2026-10-01" : "2026-10-18") });
             if (requests == 1) response.Headers.Add("Link", "<https://api.github.com/repos/owner/repo/releases?per_page=100&page=2>; rel=\"next\"");
@@ -122,7 +177,7 @@ public sealed class ReleaseChannelTests
         Repo repo = NewRepo();
         repo.Tag = "cached";
         Assert.False(await UpdateManager.SearchForUpdates(repo, _ => { }, url =>
-            Task.FromResult<HttpResponseMessage?>(url.Contains("page=2")
+            IsLatest(url) ? NotFound() : Task.FromResult<HttpResponseMessage?>(url.Contains("page=2")
                 ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
                 : Json(Enumerable.Range(0, 100).Select(index => Release(index.ToString(), "2026-10-18"))))));
         Assert.Equal("cached", repo.Tag);
@@ -168,7 +223,7 @@ public sealed class ReleaseChannelTests
         preview.IncludePrereleases = true;
         Response[] releases = [Release("nightly", "2026-10-18", prerelease: true)];
         Assert.True(await UpdateManager.SearchForUpdates(new[] { stable, preview }, _ => { },
-            _ => Task.FromResult<HttpResponseMessage?>(Json(releases))));
+            url => IsLatest(url) ? NotFound() : Task.FromResult<HttpResponseMessage?>(Json(releases))));
         Assert.Empty(stable.Tag);
         Assert.Equal("nightly", preview.Tag);
         List<string> notifications = [];
@@ -202,6 +257,13 @@ public sealed class ReleaseChannelTests
         Content = new StringContent(JsonSerializer.Serialize(value))
     };
 
-    private static Task<bool> Check(Repo repo, Response[] releases) => UpdateManager.SearchForUpdates(repo,
-        _ => { }, _ => Task.FromResult<HttpResponseMessage?>(Json(releases)));
+    private static bool IsLatest(string url) => url.EndsWith("/releases/latest", StringComparison.Ordinal);
+
+    private static Task<HttpResponseMessage?> NotFound() =>
+        Task.FromResult<HttpResponseMessage?>(new HttpResponseMessage(HttpStatusCode.NotFound));
+
+    /// <param name="marked">The release that GitHub shows as the latest, if any.</param>
+    private static Task<bool> Check(Repo repo, Response[] releases, Response? marked = null) => UpdateManager.SearchForUpdates(repo,
+        _ => { }, url => !IsLatest(url) ? Task.FromResult<HttpResponseMessage?>(Json(releases))
+            : marked is null ? NotFound() : Task.FromResult<HttpResponseMessage?>(Json(marked)));
 }

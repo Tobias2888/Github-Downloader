@@ -25,7 +25,7 @@ public sealed class SkippedVersionTests
             tag_name = tag, published_at = $"2026-12-{index + 1:00}", prerelease = tag.EndsWith("-pre"),
             assets = [new Assets { name = "app.exe", url = "https://api.github.com/assets/1" }]
         }).ToArray();
-        Assert.True(await UpdateManager.SearchForUpdates(repo, _ => { }, url => Task.FromResult<HttpResponseMessage?>(new HttpResponseMessage(HttpStatusCode.OK)
+        Assert.True(await UpdateManager.SearchForUpdates(repo, _ => { }, url => Task.FromResult<HttpResponseMessage?>(new HttpResponseMessage(url.EndsWith("/releases/latest") ? HttpStatusCode.NotFound : HttpStatusCode.OK)
         {
             Content = new StringContent(url.Contains("/tags/") ? JsonSerializer.Serialize(releases.Single(release => url.EndsWith("/" + release.tag_name))) : JsonSerializer.Serialize(releases))
         })));

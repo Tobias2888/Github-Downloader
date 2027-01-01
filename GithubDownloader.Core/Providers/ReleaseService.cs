@@ -145,13 +145,16 @@ internal sealed class ReleaseService(Func<string, Task<HttpResponseMessage?>> re
 
     private async Task RefreshAsync(Repo repo, RepositoryAddress address, ReleaseProvider provider)
     {
-        (List<string> tags, Release? release) = await GetReleaseList(repo, address, provider);
+        // Pre-releases are never marked as the latest, so that channel goes by date alone.
+        Release? marked = repo.TargetTag == "latest" && !repo.IncludePrereleases && provider.LatestReleaseUrl(address) is string latestUrl
+            ? await GetReleaseIfAny(address, provider, latestUrl) : null;
+        (List<string> tags, Release? release) = await GetReleaseList(repo, address, provider, marked);
         tags.Insert(0, "latest");
         // A pin remains selectable even when it is outside the channel or no longer published.
         if (!tags.Contains(repo.TargetTag)) tags.Add(repo.TargetTag);
         repo.Tags = tags;
 
-        if (repo.TargetTag != "latest") release = await GetPinnedRelease(address, provider, repo.TargetTag);
+        if (repo.TargetTag != "latest") release = await GetReleaseIfAny(address, provider, provider.ReleaseUrl(address, repo.TargetTag));
         if (release is { IsDraft: true }) release = null;
 
         lock (UpdateManager.RepositoriesLock)
@@ -169,10 +172,10 @@ internal sealed class ReleaseService(Func<string, Task<HttpResponseMessage?>> re
             WindowsSelfUpdate.ReconcileInstalledVersions([repo], AppInfo.Version);
     }
 
-    /// <summary>Returns null if there is no release for the tag.</summary>
-    private async Task<Release?> GetPinnedRelease(RepositoryAddress address, ReleaseProvider provider, string tag)
+    /// <summary>Returns null if there is no release at the address.</summary>
+    private async Task<Release?> GetReleaseIfAny(RepositoryAddress address, ReleaseProvider provider, string url)
     {
-        using HttpResponseMessage? response = await _request(provider.ReleaseUrl(address, tag));
+        using HttpResponseMessage? response = await _request(url);
         return response is { StatusCode: HttpStatusCode.NotFound } ? null : await ReadAsync(response, address, provider.ParseRelease);
     }
 
@@ -182,11 +185,20 @@ internal sealed class ReleaseService(Func<string, Task<HttpResponseMessage?>> re
         return TryParse(parse, await response.Content.ReadAsStringAsync()) ?? throw new ProviderException(ProviderError.InvalidAnswer(address.Instance));
     }
 
-    /// <summary>The selectable tags, and the newest release that the user has not skipped.</summary>
-    private async Task<(List<string> Tags, Release? Latest)> GetReleaseList(Repo repo, RepositoryAddress address, ReleaseProvider provider)
+    private static DateTimeOffset PublicationOf(Release release) =>
+        DateTimeOffset.TryParse(release.PublishedAt, out DateTimeOffset published) ? published : DateTimeOffset.MinValue;
+
+    /// <summary>The selectable tags, and the latest release that the user has not skipped.</summary>
+    /// <param name="marked">
+    /// The release that the maintainers marked as the latest. If the user skipped it, the newest one before it is
+    /// chosen: later ones were left unmarked on purpose. Without a mark, the newest of all is the latest.
+    /// </param>
+    private async Task<(List<string> Tags, Release? Latest)> GetReleaseList(Repo repo, RepositoryAddress address, ReleaseProvider provider, Release? marked)
     {
         List<string> tags = [];
-        Release? latest = null;
+        bool useMarked = marked is not null && !repo.IsSkipped(marked.Tag);
+        DateTimeOffset newestAllowed = marked is null ? DateTimeOffset.MaxValue : PublicationOf(marked);
+        Release? latest = useMarked ? marked : null;
         DateTimeOffset latestPublished = DateTimeOffset.MinValue;
         for (int page = 1; ; page++)
         {
@@ -199,10 +211,9 @@ internal sealed class ReleaseService(Func<string, Task<HttpResponseMessage?>> re
                 if (release.IsDraft || (!repo.IncludePrereleases && release.IsPrerelease)) continue;
 
                 tags.Add(release.Tag);
-                if (repo.IsSkipped(release.Tag)) continue;
-                DateTimeOffset published = DateTimeOffset.TryParse(release.PublishedAt, out DateTimeOffset parsedPublished)
-                    ? parsedPublished : DateTimeOffset.MinValue;
-                if (latest is null || published > latestPublished)
+                if (useMarked || repo.IsSkipped(release.Tag)) continue;
+                DateTimeOffset published = PublicationOf(release);
+                if (published <= newestAllowed && (latest is null || published > latestPublished))
                 {
                     latest = release;
                     latestPublished = published;
